@@ -2782,5 +2782,157 @@
     });
   </script>
 
-  <!-- Firebase SDK v10 Modular Cloud Sync (Separate Module Script) -->
+ <!-- Firebase SDK v10 Modular Cloud Sync (Fast LongPolling + Safe Sync) -->
   <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import {
+      initializeFirestore,
+      doc,
+      getDoc,
+      setDoc,
+      onSnapshot
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyDkoFbqw7BhZ_eQtffssaGVRvpaUKFbgVE",
+      authDomain: "mama-vagne-enterprise.firebaseapp.com",
+      projectId: "mama-vagne-enterprise",
+      storageBucket: "mama-vagne-enterprise.firebasestorage.app",
+      messagingSenderId: "693002237719",
+      appId: "1:693002237719:web:eed9ebe5566782c6336952",
+      measurementId: "G-42WM92NTVK"
+    };
+
+    const CLIENT_ID = "dev_" + Math.random().toString(36).slice(2, 10);
+    const app = initializeApp(firebaseConfig);
+
+    // বাংলাদেশি WiFi / মোবাইল নেটওয়ার্কে ফাস্ট সিঙ্কের জন্য LongPolling চালু
+    const db = initializeFirestore(app, {
+      experimentalForceLongPolling: true
+    });
+
+    const shopDocRef = doc(db, "shops", "main_shop");
+
+    let unsubscribeSnapshot = null;
+    let pushTimer = null;
+    let isPushing = false;
+    let hasPendingPush = false;
+
+    // Firestore-এ undefined ভ্যালু সেভ করা যায় না, তাই আগে ক্লিন করে নেওয়া হচ্ছে
+    function sanitizeForFirestore(data) {
+      const clean = JSON.parse(JSON.stringify(data));
+      clean._deviceId = CLIENT_ID;
+      clean.lastModified = Number(clean.lastModified || Date.now());
+      return clean;
+    }
+
+    async function pushStateNow(currentState) {
+      if (!navigator.onLine) {
+        hasPendingPush = true;
+        setCloudSyncUI("offline");
+        return;
+      }
+      isPushing = true;
+      setCloudSyncUI("syncing");
+      try {
+        const payload = sanitizeForFirestore(currentState);
+        await setDoc(shopDocRef, payload);
+        hasPendingPush = false;
+        setCloudSyncUI("connected");
+      } catch (err) {
+        console.error("Firebase Push Error:", err);
+        hasPendingPush = true;
+        setCloudSyncUI("offline");
+      } finally {
+        isPushing = false;
+      }
+    }
+
+    function pushState(currentState) {
+      clearTimeout(pushTimer);
+      setCloudSyncUI("syncing");
+      pushTimer = setTimeout(() => pushStateNow(currentState), 300);
+    }
+
+    async function initCloudSync(manualRetry = false) {
+      if (!navigator.onLine) {
+        setCloudSyncUI("offline");
+        if (manualRetry) showToast("ইন্টারনেট সংযোগ নেই!", "warning");
+        return;
+      }
+
+      setCloudSyncUI("syncing");
+
+      if (unsubscribeSnapshot) {
+        unsubscribeSnapshot();
+        unsubscribeSnapshot = null;
+      }
+
+      try {
+        // ১. প্রথমে ক্লাউডে পুরোনো ডাটা আছে কি না নিরাপদে যাচাই করা
+        const snap = await getDoc(shopDocRef);
+        const localHasData = hasRealData(state);
+        const localTime = Number(state.lastModified || 0);
+
+        if (snap.exists()) {
+          const remoteData = snap.data();
+          const remoteHasData = hasRealData(remoteData);
+          const remoteTime = Number(remoteData.lastModified || 0);
+
+          if (remoteHasData && (!localHasData || remoteTime > localTime)) {
+            applyRemoteState(remoteData, true);
+          } else if (localHasData && localTime > remoteTime) {
+            await pushStateNow(state);
+          }
+        } else if (localHasData) {
+          await pushStateNow(state);
+        }
+
+        // ২. রিয়েল-টাইম লিসেনার চালু (অন্য ডিভাইস থেকে আপডেট হলে সাথে সাথে আসবে)
+        unsubscribeSnapshot = onSnapshot(
+          shopDocRef,
+          (docSnap) => {
+            setCloudSyncUI("connected");
+            if (!docSnap.exists() || isPushing) return;
+            const remoteData = docSnap.data();
+            if (!remoteData) return;
+
+            const isOwnWrite = remoteData._deviceId === CLIENT_ID;
+            const remoteTime = Number(remoteData.lastModified || 0);
+            const currentLocalTime = Number(state.lastModified || 0);
+
+            if (!isOwnWrite && remoteTime > currentLocalTime) {
+              applyRemoteState(remoteData, false);
+            }
+          },
+          (err) => {
+            console.error("Firebase Snapshot Error:", err);
+            setCloudSyncUI("offline");
+          }
+        );
+
+        setCloudSyncUI("connected");
+        if (manualRetry) showToast("ক্লাউড সিঙ্ক সফলভাবে যুক্ত হয়েছে!", "success");
+      } catch (err) {
+        console.error("Firebase Init Error:", err);
+        setCloudSyncUI("offline");
+        if (manualRetry) showToast("সিঙ্ক ব্যর্থ হয়েছে — কনসোল চেক করুন", "error");
+      }
+    }
+
+    // অনলাইন ফিরে এলে অটোমেটিক সিঙ্ক
+    window.addEventListener("online", () => {
+      if (hasPendingPush) pushStateNow(state);
+      initCloudSync(false);
+    });
+    window.addEventListener("offline", () => {
+      setCloudSyncUI("offline");
+    });
+
+    window.fbCloud = { pushState, initCloudSync };
+
+    // পেজ লোড হলেই সিঙ্ক শুরু
+    initCloudSync(false);
+  </script>
+</body>
+</html>
