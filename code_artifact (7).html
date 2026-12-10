@@ -9,6 +9,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Firebase Compat SDK v10.12.2 (Cloud Firestore Real-Time Sync) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <script>
     tailwind.config = {
       theme: {
@@ -72,8 +75,8 @@
   <div id="app-modal" class="fixed inset-0 z-[90] hidden items-center justify-center bg-slate-900/50 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
     <div id="app-modal-box" class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl my-auto border border-slate-100 overflow-hidden">
       <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 bg-slate-50/70 no-print">
-        <h3 id="app-modal-title" class="text-base sm:text-lg font-bold text-slate-800 flex items-center gap-2"></h3>
-        <button onclick="closeModal()" class="w-8 h-8 rounded-lg hover:bg-slate-200 text-slate-500 flex items-center justify-center">
+        <h3 id="app-modal-title" class="text-base sm:text-lg font-bold text-slate-800 flex items-center gap-2 flex-1 min-w-0"></h3>
+        <button onclick="handleModalClose()" class="w-8 h-8 rounded-lg hover:bg-slate-200 text-slate-500 flex items-center justify-center shrink-0 ml-2">
           <i data-lucide="x" class="w-5 h-5"></i>
         </button>
       </div>
@@ -104,12 +107,17 @@
 
       <nav id="sidebar-nav" class="flex-1 overflow-y-auto p-3 space-y-1"></nav>
 
-      <!-- Active Working Date + Footer Tools -->
+      <!-- Active Working Date + Cloud Sync Status + Footer Tools -->
       <div class="p-3 border-t border-slate-800 space-y-2 bg-slate-950/70">
         <div class="px-3 py-2 rounded-xl bg-slate-800/90 border border-slate-700 flex items-center justify-between text-xs">
           <span class="text-slate-400 flex items-center gap-1.5"><i data-lucide="calendar-check" class="w-3.5 h-3.5 text-emerald-400"></i> চলমান তারিখ:</span>
           <span id="sidebar-working-date" class="font-bold text-emerald-400"></span>
         </div>
+        <!-- Cloud Sync Status Badge -->
+        <button id="cloud-sync-badge" type="button" onclick="manualRetrySync()" title="ক্লাউড সিঙ্ক স্ট্যাটাস (অফলাইন হলে ক্লিক করে রিট্রাই করুন)" class="w-full px-3 py-2 rounded-xl bg-slate-800/90 border border-slate-700 hover:border-slate-500 flex items-center justify-between text-xs font-semibold text-amber-300 transition">
+          <span id="cloud-sync-text">🟡 সিঙ্ক হচ্ছে...</span>
+          <i data-lucide="cloud" class="w-3.5 h-3.5 opacity-80"></i>
+        </button>
         <div class="grid grid-cols-2 gap-2">
           <button onclick="exportBackup()" class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-emerald-600 text-xs font-medium text-slate-200 hover:text-white transition">
             <i data-lucide="download" class="w-3.5 h-3.5"></i> ব্যাকআপ
@@ -139,6 +147,7 @@
           </button>
           <div>
             <h2 id="page-title" class="text-lg sm:text-xl font-bold text-slate-800 leading-tight">ড্যাশবোর্ড</h2>
+            <p id="header-date-label" class="text-xs text-slate-500 hidden"></p>
           </div>
         </div>
         <div id="header-right-actions" class="flex items-center gap-2">
@@ -175,33 +184,32 @@
     /*************************************************************************
      * ১. ডাটাবেস ও প্রাথমিক কনফিগারেশন (16 Products, Linked Packages, FIFO Batches)
      *************************************************************************/
-    const STORAGE_KEY = 'mve_shop_data_v5_fifo';
+    const STORAGE_KEY = 'mve_shop_data_v6_cloud';
 
     const DEFAULT_PRODUCTS = [
-      // Gas (8 items, unit: টি — Packages linked to Refills)
-      { id: 'p1',  name: '১২ কেজি জে.এম.আই / ফ্রেশ রিফিল',  pnlCat: 'gas',   type: 'std',      isOil: false, isPackage: false, unit: 'টি',   stock: 0, buyPrice: 1350, sellPrice: 1450, batches: [] },
-      { id: 'p2',  name: '১২ কেজি জে.এম.আই / ফ্রেশ প্যাকেজ', pnlCat: 'gas',   type: 'std',      isOil: false, isPackage: true, linkedRefillId: 'p1', packageRate: 1450, unit: 'টি', stock: 0, buyPrice: 2800, sellPrice: 3000, batches: [] },
-      { id: 'p3',  name: '৩৫ কেজি জে.এম.আই / ফ্রেশ রিফিল',  pnlCat: 'gas',   type: 'std',      isOil: false, isPackage: false, unit: 'টি',   stock: 0, buyPrice: 3900, sellPrice: 4150, batches: [] },
-      { id: 'p4',  name: '৩৫ কেজি জে.এম.আই / ফ্রেশ প্যাকেজ', pnlCat: 'gas',   type: 'std',      isOil: false, isPackage: true, linkedRefillId: 'p3', packageRate: 2600, unit: 'টি', stock: 0, buyPrice: 6500, sellPrice: 6900, batches: [] },
-      { id: 'p5',  name: '১২ কেজি টোটাল রিফিল',              pnlCat: 'gas',   type: 'std',      isOil: false, isPackage: false, unit: 'টি',   stock: 0, buyPrice: 1360, sellPrice: 1460, batches: [] },
-      { id: 'p6',  name: '১২ কেজি টোটাল প্যাকেজ',             pnlCat: 'gas',   type: 'std',      isOil: false, isPackage: true, linkedRefillId: 'p5', packageRate: 1490, unit: 'টি', stock: 0, buyPrice: 2850, sellPrice: 3050, batches: [] },
-      { id: 'p7',  name: '১৫ কেজি টোটাল রিফিল',              pnlCat: 'gas',   type: 'std',      isOil: false, isPackage: false, unit: 'টি',   stock: 0, buyPrice: 1700, sellPrice: 1820, batches: [] },
-      { id: 'p8',  name: '১৫ কেজি টোটাল প্যাকেজ',             pnlCat: 'gas',   type: 'std',      isOil: false, isPackage: true, linkedRefillId: 'p7', packageRate: 1700, unit: 'টি', stock: 0, buyPrice: 3400, sellPrice: 3650, batches: [] },
+      // Gas (8 items: 4 Refills + 4 Linked Packages)
+      { id: 'p1',  name: '১২ কেজি জে.এম.আই / ফ্রেশ রিফিল',  pnlCat: 'gas',   type: 'std',      isOil: false, unit: 'টি',   stock: 0, buyPrice: 1350, sellPrice: 1450, batches: [] },
+      { id: 'p2',  name: '১২ কেজি জে.এম.আই / ফ্রেশ প্যাকেজ', pnlCat: 'gas',   type: 'package',  linkedRefillId: 'p1', isOil: false, unit: 'টি', packageRate: 1450, sellPrice: 3000 },
+      { id: 'p3',  name: '৩৫ কেজি জে.এম.আই / ফ্রেশ রিফিল',  pnlCat: 'gas',   type: 'std',      isOil: false, unit: 'টি',   stock: 0, buyPrice: 3900, sellPrice: 4150, batches: [] },
+      { id: 'p4',  name: '৩৫ কেজি জে.এম.আই / ফ্রেশ প্যাকেজ', pnlCat: 'gas',   type: 'package',  linkedRefillId: 'p3', isOil: false, unit: 'টি', packageRate: 2600, sellPrice: 6900 },
+      { id: 'p5',  name: '১২ কেজি টোটাল রিফিল',              pnlCat: 'gas',   type: 'std',      isOil: false, unit: 'টি',   stock: 0, buyPrice: 1360, sellPrice: 1460, batches: [] },
+      { id: 'p6',  name: '১২ কেজি টোটাল প্যাকেজ',             pnlCat: 'gas',   type: 'package',  linkedRefillId: 'p5', isOil: false, unit: 'টি', packageRate: 1490, sellPrice: 3050 },
+      { id: 'p7',  name: '১৫ কেজি টোটাল রিফিল',              pnlCat: 'gas',   type: 'std',      isOil: false, unit: 'টি',   stock: 0, buyPrice: 1700, sellPrice: 1820, batches: [] },
+      { id: 'p8',  name: '১৫ কেজি টোটাল প্যাকেজ',             pnlCat: 'gas',   type: 'package',  linkedRefillId: 'p7', isOil: false, unit: 'টি', packageRate: 1700, sellPrice: 3650 },
       // Oil (3 items)
-      { id: 'p9',  name: 'ডিজেল',  pnlCat: 'oil', type: 'oil_drum', isOil: true, isPackage: false, unit: 'ড্রাম', stock: 0, buyPrice: 21000, sellPrice: 22000, batches: [] },
-      { id: 'p10', name: 'পেট্রোল', pnlCat: 'oil', type: 'oil_dual', isOil: true, isPackage: false, unit: 'লিটার', intactDrums: 0, looseLiters: 0, buyPrice: 24000, sellPrice: 127, drumSellPrice: 25000, batches: [], looseBatches: [] },
-      { id: 'p11', name: 'অকটেন',  pnlCat: 'oil', type: 'oil_dual', isOil: true, isPackage: false, unit: 'লিটার', intactDrums: 0, looseLiters: 0, buyPrice: 25000, sellPrice: 132, drumSellPrice: 26000, batches: [], looseBatches: [] },
-      // Stove & Parts (5 items, unit: টি)
-      { id: 'p12', name: 'পাইপ/রেগুলেটার', pnlCat: 'stove', type: 'std', isOil: false, isPackage: false, unit: 'টি', stock: 0, buyPrice: 350,  sellPrice: 450,  batches: [] },
-      { id: 'p13', name: 'ষ্টিল চুলা',     pnlCat: 'stove', type: 'std', isOil: false, isPackage: false, unit: 'টি', stock: 0, buyPrice: 1800, sellPrice: 2200, batches: [] },
-      { id: 'p14', name: 'গ্লাসের চুলা',   pnlCat: 'stove', type: 'std', isOil: false, isPackage: false, unit: 'টি', stock: 0, buyPrice: 2600, sellPrice: 3200, batches: [] },
-      { id: 'p15', name: 'সিঙ্গেল চুলা',   pnlCat: 'stove', type: 'std', isOil: false, isPackage: false, unit: 'টি', stock: 0, buyPrice: 950,  sellPrice: 1200, batches: [] },
-      { id: 'p16', name: 'চুলার পার্টস',   pnlCat: 'stove', type: 'std', isOil: false, isPackage: false, unit: 'টি', stock: 0, buyPrice: 150,  sellPrice: 250,  batches: [] }
+      { id: 'p9',  name: 'ডিজেল',  pnlCat: 'oil', type: 'oil_drum', isOil: true, unit: 'ড্রাম', stock: 0, buyPrice: 21000, sellPrice: 22000, batches: [] },
+      { id: 'p10', name: 'পেট্রোল', pnlCat: 'oil', type: 'oil_dual', isOil: true, unit: 'লিটার', intactDrums: 0, looseLiters: 0, buyPrice: 24000, sellPrice: 127, drumSellPrice: 25000, batches: [], looseBatches: [] },
+      { id: 'p11', name: 'অকটেন',  pnlCat: 'oil', type: 'oil_dual', isOil: true, unit: 'লিটার', intactDrums: 0, looseLiters: 0, buyPrice: 25000, sellPrice: 132, drumSellPrice: 26000, batches: [], looseBatches: [] },
+      // Stove & Parts (5 items)
+      { id: 'p12', name: 'পাইপ/রেগুলেটার', pnlCat: 'stove', type: 'std', isOil: false, unit: 'টি', stock: 0, buyPrice: 350,  sellPrice: 450,  batches: [] },
+      { id: 'p13', name: 'ষ্টিল চুলা',     pnlCat: 'stove', type: 'std', isOil: false, unit: 'টি', stock: 0, buyPrice: 1800, sellPrice: 2200, batches: [] },
+      { id: 'p14', name: 'গ্লাসের চুলা',   pnlCat: 'stove', type: 'std', isOil: false, unit: 'টি', stock: 0, buyPrice: 2600, sellPrice: 3200, batches: [] },
+      { id: 'p15', name: 'সিঙ্গেল চুলা',   pnlCat: 'stove', type: 'std', isOil: false, unit: 'টি', stock: 0, buyPrice: 950,  sellPrice: 1200, batches: [] },
+      { id: 'p16', name: 'চুলার পার্টস',   pnlCat: 'stove', type: 'std', isOil: false, unit: 'টি', stock: 0, buyPrice: 150,  sellPrice: 250,  batches: [] }
     ];
 
     const GENERAL_EXPENSE_CATS = ['বাসার বাজার', 'চা-কফি/নাস্তা', 'ভিক্ষা/দান', 'বিদ্যুৎ বিল', 'দোকান ভাড়া', 'পরিবহন/লেবার', 'অন্যান্য'];
 
-    // EXACT 10-Tab Sidebar Sequence
     const NAV_ITEMS = [
       { id: 'dashboard', label: 'ড্যাশবোর্ড',          icon: 'layout-dashboard' },
       { id: 'sales',     label: 'বিক্রয় ও ক্যাশ মেমো', icon: 'receipt' },
@@ -234,7 +242,6 @@
     function toBnDigits(str) {
       return String(str).replace(/\d/g, d => BN_DIGITS[Number(d)]);
     }
-
     function formatBengaliFullDate(dateStr) {
       const d = new Date(dateStr + 'T00:00:00');
       if (isNaN(d.getTime())) return dateStr;
@@ -263,13 +270,42 @@
         expenses: [],
         dailyCash: {},
         bankInterests: {},
-        closedMonths: {} // { 'YYYY-MM': { closed: true, closedAt, bankInterest, extraExpenses: [{desc, amount}], totalExtraExp, grossProfit, totalExpenses, netProfit } }
+        closedMonths: {} // { 'YYYY-MM': { closedAt, bankInterest, extraExpenses:[{desc,amount}], grossProfit, totalExpenses, netProfit } }
       };
+    }
+
+    function normalizeState(rawState) {
+      const merged = { ...getInitialState(), ...rawState };
+      if (!merged.closedMonths) merged.closedMonths = {};
+      if (!merged.bankInterests) merged.bankInterests = {};
+      // Ensure package products always have type:'package' and linkedRefillId
+      const pkgMap = { p2: 'p1', p4: 'p3', p6: 'p5', p8: 'p7' };
+      merged.products = (merged.products || []).map(p => {
+        if (pkgMap[p.id]) {
+          return {
+            ...p,
+            type: 'package',
+            linkedRefillId: pkgMap[p.id],
+            packageRate: p.packageRate !== undefined ? Number(p.packageRate) : 1450
+          };
+        }
+        return p;
+      });
+      return merged;
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return getInitialState();
+        return normalizeState(JSON.parse(raw));
+      } catch {
+        return getInitialState();
+      }
     }
 
     let state = loadState();
     let currentTab = 'dashboard';
-    let modalReturnFn = null;
 
     // UI temporary states
     let saleCustomerType = 'wholesale';
@@ -286,36 +322,170 @@
     let bankCompSubTab = 'company';
     let expenseFilter = 'today';
     let profitMode = 'monthly', profitDate = state.workingDate, profitMonth = state.workingDate.slice(0, 7);
-    let monthCloseExtras = [];
+    let modalReturnCallback = null;
+    let tempMonthExtraExpenses = [];
 
-    function loadState() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return getInitialState();
-        const parsed = JSON.parse(raw);
-        const merged = { ...getInitialState(), ...parsed };
-        // Ensure package linkage properties exist on migrated saved products
-        merged.products = (merged.products || []).map(p => {
-          const def = DEFAULT_PRODUCTS.find(d => d.id === p.id);
-          if (def && def.isPackage) {
-            return {
-              ...p,
-              isPackage: true,
-              linkedRefillId: def.linkedRefillId,
-              packageRate: p.packageRate !== undefined ? p.packageRate : def.packageRate
-            };
-          }
-          return p;
-        });
-        return merged;
-      } catch {
-        return getInitialState();
+    /*************************************************************************
+     * ১.৫. Firebase Cloud Firestore রিয়েল-টাইম সিঙ্ক ইঞ্জিন
+     *************************************************************************/
+    const firebaseConfig = {
+      apiKey: "AIzaSyDkoFbqw7BhZ_eQtffssaGVRvpaUKFbgVE",
+      authDomain: "mama-vagne-enterprise.firebaseapp.com",
+      projectId: "mama-vagne-enterprise",
+      storageBucket: "mama-vagne-enterprise.firebasestorage.app",
+      messagingSenderId: "693002237719",
+      appId: "1:693002237719:web:eed9ebe5566782c6336952",
+      measurementId: "G-42WM92NTVK"
+    };
+
+    const DEVICE_ID = 'dev_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now().toString(36);
+    let db = null;
+    let docRef = null;
+    let lastSyncTime = 0;
+    let syncTimer = null;
+    let hasLoadedInitialSnapshot = false;
+
+    function updateSyncBadge(status) {
+      const btn = document.getElementById('cloud-sync-badge');
+      const txt = document.getElementById('cloud-sync-text');
+      if (!btn || !txt) return;
+      if (status === 'synced') {
+        txt.textContent = '🟢 ক্লাউড সিঙ্ক চালু';
+        btn.className = 'w-full px-3 py-2 rounded-xl bg-emerald-950/60 border border-emerald-700/60 hover:border-emerald-500 flex items-center justify-between text-xs font-semibold text-emerald-300 transition';
+      } else if (status === 'saving') {
+        txt.textContent = '🟡 সিঙ্ক হচ্ছে...';
+        btn.className = 'w-full px-3 py-2 rounded-xl bg-amber-950/60 border border-amber-700/60 flex items-center justify-between text-xs font-semibold text-amber-300 transition';
+      } else {
+        txt.textContent = '🔴 অফলাইন (লোকাল সেভ)';
+        btn.className = 'w-full px-3 py-2 rounded-xl bg-rose-950/60 border border-rose-700/60 hover:border-rose-500 flex items-center justify-between text-xs font-semibold text-rose-300 transition';
       }
     }
 
-    function saveState() {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
-      catch { showToast('ডাটা সেভ করতে সমস্যা হয়েছে!', 'error'); }
+    function pushStateToFirestore() {
+      if (!docRef) return;
+      updateSyncBadge('saving');
+      const now = Date.now();
+      lastSyncTime = now;
+      docRef.set({
+        payload: JSON.stringify(state),
+        updatedAt: now,
+        deviceId: DEVICE_ID
+      }).then(() => {
+        updateSyncBadge('synced');
+      }).catch((err) => {
+        console.warn('Firestore write error:', err);
+        updateSyncBadge('offline');
+      });
+    }
+
+    function manualRetrySync() {
+      if (!navigator.onLine) {
+        updateSyncBadge('offline');
+        showToast('ইন্টারনেট সংযোগ নেই! লোকাল সেভ চালু আছে।', 'warning');
+        return;
+      }
+      if (!docRef) initCloudSync();
+      else pushStateToFirestore();
+    }
+
+    function initCloudSync() {
+      try {
+        if (!window.firebase) {
+          updateSyncBadge('offline');
+          return;
+        }
+        if (!firebase.apps.length) {
+          firebase.initializeApp(firebaseConfig);
+        }
+        db = firebase.firestore();
+        db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
+        docRef = db.collection('mve_shop').doc('main_state');
+
+        docRef.onSnapshot((snap) => {
+          if (!snap.exists) {
+            hasLoadedInitialSnapshot = true;
+            pushStateToFirestore();
+            return;
+          }
+
+          const docData = snap.data();
+          if (!docData || !docData.payload) {
+            hasLoadedInitialSnapshot = true;
+            updateSyncBadge('synced');
+            return;
+          }
+
+          const remoteUpdatedAt = Number(docData.updatedAt || 0);
+          const isRemoteDevice = docData.deviceId !== DEVICE_ID;
+
+          if (!hasLoadedInitialSnapshot) {
+            hasLoadedInitialSnapshot = true;
+            try {
+              state = normalizeState(JSON.parse(docData.payload));
+              lastSyncTime = remoteUpdatedAt;
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+              cashDate = state.workingDate;
+              profitDate = state.workingDate;
+              profitMonth = state.workingDate.slice(0, 7);
+              updateSyncBadge('synced');
+              renderSidebar();
+              renderCurrentTab();
+            } catch (e) {
+              console.warn('Initial payload parse error:', e);
+            }
+            return;
+          }
+
+          if (isRemoteDevice && remoteUpdatedAt > lastSyncTime) {
+            try {
+              state = normalizeState(JSON.parse(docData.payload));
+              lastSyncTime = remoteUpdatedAt;
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+              updateSyncBadge('synced');
+              showToast('☁️ অন্য ডিভাইস থেকে ডাটা আপডেট হয়েছে', 'info');
+
+              const modalEl = document.getElementById('app-modal');
+              const isModalOpen = modalEl && !modalEl.classList.contains('hidden');
+              if (!isModalOpen) {
+                renderSidebar();
+                renderCurrentTab();
+              }
+            } catch (e) {
+              console.warn('Remote payload parse error:', e);
+            }
+          } else {
+            updateSyncBadge('synced');
+          }
+        }, (err) => {
+          console.warn('Firestore snapshot error:', err);
+          updateSyncBadge('offline');
+        });
+
+        window.addEventListener('online', () => pushStateToFirestore());
+        window.addEventListener('offline', () => updateSyncBadge('offline'));
+      } catch (err) {
+        console.warn('Firebase init error:', err);
+        updateSyncBadge('offline');
+      }
+    }
+
+    function saveState(immediate = false) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch {
+        showToast('ডাটা সেভ করতে সমস্যা হয়েছে!', 'error');
+      }
+
+      if (!docRef) return;
+      if (syncTimer) clearTimeout(syncTimer);
+      if (immediate) {
+        pushStateToFirestore();
+      } else {
+        updateSyncBadge('saving');
+        syncTimer = setTimeout(() => {
+          pushStateToFirestore();
+        }, 350);
+      }
     }
 
     /*************************************************************************
@@ -357,7 +527,7 @@
     }
 
     /*************************************************************************
-     * ৩. হেল্পার ও মডাল ফাংশন (With Return Context for Wholesale History -> Memo)
+     * ৩. হেল্পার ও মডাল ফাংশন
      *************************************************************************/
     const uid = (p = 'id') => p + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const fmtTaka = (n) => '৳' + (Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -373,7 +543,7 @@
       el.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg text-sm font-medium transition-all duration-300 ${colors[type] || colors.info}`;
       el.innerHTML = `<span class="flex-1">${msg}</span>`;
       container.appendChild(el);
-      setTimeout(() => { el.classList.add('opacity-0', '-translate-y-2'); setTimeout(() => el.remove(), 300); }, 3200);
+      setTimeout(() => { el.classList.add('opacity-0', '-translate-y-2'); setTimeout(() => el.remove(), 300); }, 3000);
     }
 
     function showConfirm(title, htmlMessage, onConfirm, okLabel = 'হ্যাঁ, নিশ্চিত', okClass = 'bg-emerald-600 hover:bg-emerald-700') {
@@ -390,8 +560,8 @@
       refreshIcons();
     }
 
-    function openModal(title, html, maxWidth = 'max-w-2xl', returnFn = null) {
-      modalReturnFn = returnFn;
+    function openModal(title, html, maxWidth = 'max-w-2xl', onCloseReturn = null) {
+      modalReturnCallback = onCloseReturn;
       const modal = document.getElementById('app-modal');
       document.getElementById('app-modal-box').className = `bg-white rounded-2xl shadow-2xl w-full ${maxWidth} my-auto border border-slate-100 overflow-hidden`;
       document.getElementById('app-modal-title').innerHTML = title;
@@ -400,12 +570,20 @@
       refreshIcons();
     }
 
+    function handleModalClose() {
+      if (typeof modalReturnCallback === 'function') {
+        const cb = modalReturnCallback;
+        modalReturnCallback = null;
+        cb();
+        return;
+      }
+      closeModal();
+    }
+
     function closeModal() {
-      const fn = modalReturnFn;
-      modalReturnFn = null;
+      modalReturnCallback = null;
       const modal = document.getElementById('app-modal');
       modal.classList.add('hidden'); modal.classList.remove('flex');
-      if (typeof fn === 'function') fn();
     }
 
     function toggleSidebar(open) {
@@ -505,6 +683,15 @@
     function updateDateLabels() {
       const sbEl = document.getElementById('sidebar-working-date');
       if (sbEl) sbEl.textContent = state.workingDate;
+      const hdEl = document.getElementById('header-date-label');
+      if (hdEl) {
+        if (currentTab === 'dashboard') {
+          hdEl.classList.add('hidden');
+        } else {
+          hdEl.classList.remove('hidden');
+          hdEl.textContent = formatBengaliFullDate(state.workingDate);
+        }
+      }
     }
 
     function renderSidebar() {
@@ -561,7 +748,7 @@
     }
 
     /*************************************************************************
-     * ৬. ড্যাশবোর্ড (Cleaned Top Box — No Duplicate ক্যাশ মিলানো Button)
+     * ৬. ড্যাশবোর্ড (Clean Header, Date Box without duplicate Cash Button)
      *************************************************************************/
     function renderDashboard(container) {
       const today = state.workingDate;
@@ -572,13 +759,13 @@
       const octane = state.products.find(p => p.id === 'p11');
 
       container.innerHTML = `
-        <!-- Top Bar: Large Bengali Date & Day Card (No duplicate ক্যাশ মিলানো button) -->
+        <!-- Top Bar: Large Bengali Date & Day ONLY (No duplicate Cash button here) -->
         <div class="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 mb-5 shadow-xs">
           <p class="text-xs font-semibold text-emerald-600 uppercase tracking-wider mb-1">আজকের তারিখ ও বার</p>
           <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 leading-tight">${formatBengaliFullDate(today)}</h1>
         </div>
 
-        <!-- Row 2: Petrol & Octane Stock Cards (Larger Bold Stock Fonts) -->
+        <!-- Row 2: Petrol & Octane Stock Cards -->
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
           <div class="bg-[#fffbeb] border-2 border-[#fde68a] rounded-3xl px-5 py-5 flex items-center justify-between gap-3 shadow-xs">
             <div>
@@ -642,7 +829,7 @@
           </button>
         </div>
 
-        <!-- Row 4: 3 Summary Cards (আজকের বিক্রি, আজকের খরচ, মোট বাকি) -->
+        <!-- Row 4: 3 Summary Cards -->
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
           ${kpiCard('আজকের বিক্রি', fmtTaka(todaySalesTotal), 'মেমো বিক্রি + খুচরা তেল', 'shopping-bag', 'emerald')}
           ${kpiCard('আজকের খরচ', fmtTaka(rec.line5Expenses), 'সাধারণ খরচ, ব্যাংক, কোম্পানি, স্টাফ', 'wallet', 'rose')}
@@ -668,7 +855,7 @@
     }
 
     /*************************************************************************
-     * ৭. বিক্রয় ও ক্যাশ মেমো (Linked Package-Refill FIFO Costing + Oil Hiding)
+     * ৭. বিক্রয় ও ক্যাশ মেমো (Linked Package-Refill Stock + FIFO Costing)
      *************************************************************************/
     function renderSales(container) {
       const todayTotal = saleCart.reduce((a, b) => a + b.total, 0);
@@ -690,9 +877,10 @@
         if (p.type === 'oil_dual') {
           productOptions.push({ key: p.id + '|drum',  label: `${p.name} (পূর্ণ ড্রাম) — ইনট্যাক্ট: ${fmtNum(p.intactDrums)} ড্রাম` });
           productOptions.push({ key: p.id + '|liter', label: `${p.name} (খুচরা লিটার) — মজুদ: ${fmtNum(p.looseLiters)} লি.` });
-        } else if (p.isPackage) {
-          const refill = state.products.find(x => x.id === p.linkedRefillId);
-          productOptions.push({ key: p.id + '|std', label: `${p.name} — রিফিল স্টক: ${fmtNum(refill ? refill.stock : 0)} ${p.unit}` });
+        } else if (p.type === 'package') {
+          const ref = state.products.find(x => x.id === p.linkedRefillId);
+          const refStock = ref ? ref.stock : 0;
+          productOptions.push({ key: p.id + '|pkg', label: `${p.name} — রিফিল স্টক: ${fmtNum(refStock)} ${p.unit}` });
         } else {
           productOptions.push({ key: p.id + '|std', label: `${p.name} — স্টক: ${fmtNum(p.stock)} ${p.unit}` });
         }
@@ -708,13 +896,11 @@
               <input id="sale-date" type="date" value="${state.workingDate}" class="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold" />
             </div>
 
-            <!-- Toggle -->
             <div class="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl mb-4">
               <button type="button" onclick="setSaleCustomerType('wholesale')" class="py-2 rounded-lg text-xs sm:text-sm font-bold transition ${saleCustomerType==='wholesale'?'bg-emerald-600 text-white shadow-xs':'text-slate-600'}">পাইকারি কাস্টমার</button>
               <button type="button" onclick="setSaleCustomerType('retail')" class="py-2 rounded-lg text-xs sm:text-sm font-bold transition ${saleCustomerType==='retail'?'bg-emerald-600 text-white shadow-xs':'text-slate-600'}">খুচরা কাস্টমার</button>
             </div>
 
-            <!-- Searchable Customer Selector -->
             ${saleCustomerType === 'wholesale' ? `
               <div class="mb-4 space-y-2 relative">
                 <div class="flex items-center justify-between">
@@ -756,7 +942,6 @@
               </div>
             `}
 
-            <!-- Product Picker -->
             <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 mb-4 space-y-2.5">
               <select id="cart-prod" onchange="onSaleProdChange()" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white">
                 ${productOptions.map(o => `<option value="${o.key}">${o.label}</option>`).join('')}
@@ -776,7 +961,6 @@
               </div>
             </div>
 
-            <!-- Cart Table -->
             <div class="border border-slate-200 rounded-xl overflow-hidden mb-3">
               <table class="w-full text-xs">
                 <thead class="bg-slate-100 text-slate-600">
@@ -796,13 +980,11 @@
               </table>
             </div>
 
-            <!-- Remarks -->
             <div class="mb-4">
               <label class="block text-xs font-semibold text-slate-600 mb-1">মন্তব্য (ঐচ্ছিক)</label>
               <input id="sale-remarks" type="text" placeholder="যেমন: গাড়ি ভাড়া ফ্রি / আগামীকাল বাকি দিবে..." class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white" />
             </div>
 
-            <!-- Totals -->
             <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-2 text-sm mb-4">
               <div class="flex justify-between"><span>আজকের মোট:</span><span class="font-bold text-slate-900">${fmtTaka(todayTotal)}</span></div>
               ${(saleCustomerType === 'wholesale' || shabek > 0) ? `
@@ -824,7 +1006,6 @@
             </button>
           </div>
 
-          <!-- Recent Sales List -->
           <div class="lg:col-span-6 bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
             <div class="p-4 border-b border-slate-100 flex items-center justify-between">
               <h3 class="font-bold text-base text-slate-800">সাম্প্রতিক বিক্রয় ও মেমো</h3>
@@ -951,22 +1132,20 @@
       const p = state.products.find(x => x.id === pid);
       if (!p || qty <= 0 || isNaN(price)) { showToast('সঠিক পরিমাণ ও দর দিন', 'warning'); return; }
 
-      // Stock validation (accounting for cart items already using the same refill/product)
-      if (mode === 'drum') {
-        const inCart = saleCart.filter(i => i.productId === pid && i.mode === 'drum').reduce((a, b) => a + b.qty, 0);
-        if (p.intactDrums < inCart + qty) { showToast(`ইনট্যাক্ট ড্রাম পর্যাপ্ত নেই! (আছে: ${p.intactDrums})`, 'error'); return; }
-      } else if (mode === 'liter') {
-        const inCart = saleCart.filter(i => i.productId === pid && i.mode === 'liter').reduce((a, b) => a + b.qty, 0);
-        if (p.looseLiters < inCart + qty) { showToast(`খুচরা মজুদ পর্যাপ্ত নেই! (আছে: ${p.looseLiters} লি.)`, 'error'); return; }
-      } else {
-        const stockProdId = p.isPackage ? p.linkedRefillId : p.id;
-        const stockProd = state.products.find(x => x.id === stockProdId);
-        const inCart = saleCart.filter(i => {
-          const ip = state.products.find(x => x.id === i.productId);
-          return ip && (ip.isPackage ? ip.linkedRefillId : ip.id) === stockProdId;
-        }).reduce((a, b) => a + b.qty, 0);
-        if (!stockProd || stockProd.stock < inCart + qty) {
-          showToast(`স্টকে পর্যাপ্ত ${stockProd ? stockProd.name : p.name} নেই! (আছে: ${stockProd ? stockProd.stock : 0} ${p.unit})`, 'error');
+      if (mode === 'drum' && p.intactDrums < qty) { showToast(`ইনট্যাক্ট ড্রাম পর্যাপ্ত নেই! (আছে: ${p.intactDrums})`, 'error'); return; }
+      if (mode === 'liter' && p.looseLiters < qty) { showToast(`খুচরা মজুদ পর্যাপ্ত নেই! (আছে: ${p.looseLiters} লি.)`, 'error'); return; }
+      if (mode === 'pkg') {
+        const ref = state.products.find(x => x.id === p.linkedRefillId);
+        const alreadyInCart = saleCart.filter(x => x.productId === ref.id || x.linkedRefillId === ref.id).reduce((a, b) => a + b.qty, 0);
+        if (!ref || ref.stock < qty + alreadyInCart) {
+          showToast(`যুক্ত রিফিল স্টকে পর্যাপ্ত নেই! (রিফিল আছে: ${ref ? ref.stock : 0} ${p.unit})`, 'error');
+          return;
+        }
+      }
+      if (mode === 'std') {
+        const alreadyInCart = saleCart.filter(x => x.productId === p.id || x.linkedRefillId === p.id).reduce((a, b) => a + b.qty, 0);
+        if (p.stock < qty + alreadyInCart) {
+          showToast(`স্টকে পর্যাপ্ত ${p.name} নেই! (আছে: ${p.stock} ${p.unit})`, 'error');
           return;
         }
       }
@@ -974,7 +1153,10 @@
       const unit = mode === 'drum' ? 'ড্রাম' : p.unit;
       const total = Number((qty * price).toFixed(2));
       saleCart.push({
-        productId: p.id, pnlCat: p.pnlCat, mode, isPackage: !!p.isPackage,
+        productId: p.id,
+        linkedRefillId: p.linkedRefillId || null,
+        pnlCat: p.pnlCat,
+        mode,
         name: mode === 'drum' ? `${p.name} (পূর্ণ ড্রাম)` : p.name,
         qty, unit, price, total
       });
@@ -1011,47 +1193,43 @@
         }
       }
 
-      // Consume EXACT FIFO Batches (Packages deduct from linked Refill + packageRate!)
+      // Consume EXACT FIFO Batches (Package deducts from linked Refill + adds packageRate)
       let totalCost = 0;
       const finalizedItems = saleCart.map(item => {
         const p = state.products.find(x => x.id === item.productId);
         let fifoRes = { costTotal: 0, consumed: [] };
-        let itemCostTotal = 0;
-        let linkedRefillId = null;
-        let packageRateUsed = 0;
+        let finalCostTotal = 0;
+        let pkgRateUsed = 0;
 
         if (p) {
           if (item.mode === 'drum') {
             fifoRes = consumeFIFO(p.batches, item.qty, p.buyPrice);
             p.intactDrums = Number(Math.max(0, p.intactDrums - item.qty).toFixed(2));
-            itemCostTotal = fifoRes.costTotal;
+            finalCostTotal = fifoRes.costTotal;
           } else if (item.mode === 'liter') {
             fifoRes = consumeFIFO(p.looseBatches, item.qty, p.buyPrice / 200);
             p.looseLiters = Number(Math.max(0, p.looseLiters - item.qty).toFixed(2));
-            itemCostTotal = fifoRes.costTotal;
-          } else if (p.isPackage) {
-            const refillProd = state.products.find(x => x.id === p.linkedRefillId);
-            linkedRefillId = p.linkedRefillId;
-            packageRateUsed = Number(p.packageRate || 0);
-            if (refillProd) {
-              fifoRes = consumeFIFO(refillProd.batches, item.qty, refillProd.buyPrice);
-              refillProd.stock = Number(Math.max(0, refillProd.stock - item.qty).toFixed(2));
+            finalCostTotal = fifoRes.costTotal;
+          } else if (item.mode === 'pkg') {
+            const ref = state.products.find(x => x.id === p.linkedRefillId);
+            if (ref) {
+              fifoRes = consumeFIFO(ref.batches, item.qty, ref.buyPrice);
+              ref.stock = Number(Math.max(0, ref.stock - item.qty).toFixed(2));
             }
-            itemCostTotal = Number((fifoRes.costTotal + (item.qty * packageRateUsed)).toFixed(2));
+            pkgRateUsed = Number(p.packageRate || 0);
+            finalCostTotal = Number((fifoRes.costTotal + (item.qty * pkgRateUsed)).toFixed(2));
           } else {
             fifoRes = consumeFIFO(p.batches, item.qty, p.buyPrice);
             p.stock = Number(Math.max(0, p.stock - item.qty).toFixed(2));
-            itemCostTotal = fifoRes.costTotal;
+            finalCostTotal = fifoRes.costTotal;
           }
         }
-        totalCost += itemCostTotal;
+        totalCost += finalCostTotal;
         return {
           ...item,
-          isPackage: !!(p && p.isPackage),
-          linkedRefillId,
-          packageRateUsed,
-          costTotal: itemCostTotal,
-          profit: Number((item.total - itemCostTotal).toFixed(2)),
+          costTotal: finalCostTotal,
+          packageRateUsed: pkgRateUsed,
+          profit: Number((item.total - finalCostTotal).toFixed(2)),
           consumedBatches: fifoRes.consumed
         };
       });
@@ -1110,11 +1288,11 @@
           } else if (item.mode === 'liter') {
             p.looseLiters = Number((p.looseLiters + item.qty).toFixed(2));
             restoreFIFO(p.looseBatches, item.consumedBatches);
-          } else if (item.isPackage && (item.linkedRefillId || p.linkedRefillId)) {
-            const refill = state.products.find(x => x.id === (item.linkedRefillId || p.linkedRefillId));
-            if (refill) {
-              refill.stock = Number((refill.stock + item.qty).toFixed(2));
-              restoreFIFO(refill.batches, item.consumedBatches);
+          } else if (item.mode === 'pkg') {
+            const ref = state.products.find(x => x.id === p.linkedRefillId);
+            if (ref) {
+              ref.stock = Number((ref.stock + item.qty).toFixed(2));
+              restoreFIFO(ref.batches, item.consumedBatches);
             }
           } else {
             p.stock = Number((p.stock + item.qty).toFixed(2));
@@ -1135,10 +1313,10 @@
       return `<svg viewBox="0 0 140 140" class="w-24 h-24 mx-auto -mb-3 opacity-90 -rotate-12 select-none" xmlns="http://www.w3.org/2000/svg"><defs><path id="sealTopArc" d="M 22,70 A 48,48 0 1,1 118,70"/><path id="sealBottomArc" d="M 118,70 A 48,48 0 1,1 22,70"/></defs><circle cx="70" cy="70" r="64" fill="none" stroke="#1e2371" stroke-width="2.5"/><circle cx="70" cy="70" r="59" fill="none" stroke="#1e2371" stroke-width="1" stroke-dasharray="3 2"/><circle cx="70" cy="70" r="38" fill="none" stroke="#1e2371" stroke-width="1.5"/><text fill="#1e2371" font-size="11.5" font-weight="700"><textPath href="#sealTopArc" startOffset="50%" text-anchor="middle">মামা ভাগ্নে এন্টারপ্রাইজ</textPath></text><text fill="#1e2371" font-size="9.5" font-weight="600"><textPath href="#sealBottomArc" startOffset="50%" text-anchor="middle">★ জাফলং বাজার, সিলেট ★</textPath></text><text x="70" y="65" text-anchor="middle" fill="#1e2371" font-size="8.5" font-weight="700">প্রোঃ মোঃ সাহাজ উদ্দিন</text><text x="70" y="77" text-anchor="middle" fill="#1e2371" font-size="8" font-weight="700">০১৭১৭-০২০০১৭</text><text x="70" y="88" text-anchor="middle" fill="#1e2371" font-size="7" font-weight="600">ক্যাশ মেমো সীল</text></svg>`;
     }
 
-    function openCashMemoModal(saleId, returnWholesaleId = null) {
+    function openCashMemoModal(saleId, returnToWholesaleId = null) {
       const s = state.sales.find(x => x.id === saleId);
       if (!s) return;
-      const returnFn = returnWholesaleId ? () => openWholesaleLedgerModal(returnWholesaleId) : null;
+      const returnCb = returnToWholesaleId ? () => openWholesaleLedgerModal(returnToWholesaleId) : null;
 
       openModal(`ক্যাশ মেমো (${s.invoiceNo})`, `
         <div id="printable-memo" class="p-4 sm:p-6 border border-slate-200 rounded-xl bg-white text-slate-900">
@@ -1194,10 +1372,10 @@
           </div>
         </div>
         <div class="mt-4 flex justify-end gap-2 no-print">
-          <button onclick="closeModal()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium">${returnWholesaleId ? 'হিস্ট্রিতে ফিরে যান' : 'বন্ধ করুন'}</button>
+          <button onclick="handleModalClose()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium">${returnToWholesaleId ? '← হিস্ট্রিতে ফিরে যান' : 'বন্ধ করুন'}</button>
           <button onclick="window.print()" class="px-4 py-2 rounded-xl bg-[#1e2371] hover:bg-indigo-900 text-white text-sm font-bold flex items-center gap-1.5"><i data-lucide="printer" class="w-4 h-4"></i> প্রিন্ট করুন</button>
         </div>
-      `, 'max-w-2xl', returnFn);
+      `, 'max-w-2xl', returnCb);
     }
 
     /*************************************************************************
@@ -1256,7 +1434,7 @@
     }
 
     /*************************************************************************
-     * ৯. পাইকারি কাস্টমার (History -> Memo -> Back to History on Close)
+     * ৯. পাইকারি কাস্টমার (History -> Memo -> Back to History)
      *************************************************************************/
     function renderWholesaleCustomers(container) {
       const q = wholesaleSearch.trim().toLowerCase();
@@ -1362,7 +1540,7 @@
           <div><b>${esc(c.name)}</b><br><span class="text-xs text-slate-500">${esc(c.phone || 'ফোন নেই')} | ${esc(c.address || 'ঠিকানা নেই')}</span></div>
           <div class="text-right"><span class="text-xs text-slate-500">বর্তমান বাকি</span><br><b class="text-lg text-rose-600">${fmtTaka(getWholesaleDue(c.id))}</b></div>
         </div>
-        <p class="text-[11px] text-indigo-600 font-semibold mb-2">💡 যেকোনো বিক্রয়ের সারিতে ক্লিক করলে ওই দিনের পূর্ণ ক্যাশ মেমো দেখাবে (বন্ধ করলে আবার এই হিস্ট্রিতেই ফিরে আসবেন)।</p>
+        <p class="text-[11px] text-indigo-600 font-semibold mb-2">💡 যেকোনো বিক্রয়ের সারিতে ক্লিক করলে ওই দিনের পূর্ণ ক্যাশ মেমো দেখাবে। মেমো বন্ধ করলে আবার এই হিস্ট্রিতেই ফিরে আসবেন।</p>
         <table class="w-full text-xs text-left border">
           <thead class="bg-slate-100"><tr><th class="p-2">তারিখ</th><th class="p-2">বিবরণ ও দর</th><th class="p-2 text-right">বিল</th><th class="p-2 text-right">জমা</th><th class="p-2 text-center">মেমো</th></tr></thead>
           <tbody class="divide-y">
@@ -1378,11 +1556,11 @@
               `).join('')}
           </tbody>
         </table>
-      `, 'max-w-3xl', null);
+      `, 'max-w-3xl');
     }
 
     /*************************************************************************
-     * ১০. খুচরা কাস্টমার (Search + Short Profile + Full-Payment Keep/Delete)
+     * ১০. খুচরা কাস্টমার
      *************************************************************************/
     function renderRetailCustomers(container) {
       const q = retailSearch.trim().toLowerCase();
@@ -1511,39 +1689,58 @@
     function renderInventory(container) {
       const catBadge = (c) => c === 'gas' ? 'bg-emerald-100 text-emerald-700' : c === 'oil' ? 'bg-amber-100 text-amber-800' : 'bg-indigo-100 text-indigo-700';
       const catLabel = (c) => c === 'gas' ? 'গ্যাস' : c === 'oil' ? 'তেল' : 'চুলা ও পার্টস';
-      const purchasableProducts = state.products.filter(p => !p.isPackage);
+
+      const stockedProducts = state.products.filter(p => p.type !== 'package');
+      const packageProducts = state.products.filter(p => p.type === 'package');
 
       container.innerHTML = `
         <div class="flex gap-2 mb-5">
-          <button onclick="inventorySubTab='stock'; renderCurrentTab()" class="px-4 py-2 rounded-xl text-sm font-bold ${inventorySubTab==='stock'?'bg-emerald-600 text-white':'bg-white border text-slate-700'}">📦 বর্তমান স্টক (${state.products.length} টি)</button>
+          <button onclick="inventorySubTab='stock'; renderCurrentTab()" class="px-4 py-2 rounded-xl text-sm font-bold ${inventorySubTab==='stock'?'bg-emerald-600 text-white':'bg-white border text-slate-700'}">📦 বর্তমান স্টক (${stockedProducts.length} টি)</button>
           <button onclick="inventorySubTab='purchase'; renderCurrentTab()" class="px-4 py-2 rounded-xl text-sm font-bold ${inventorySubTab==='purchase'?'bg-emerald-600 text-white':'bg-white border text-slate-700'}">➕ নতুন মাল ক্রয় (FIFO)</button>
         </div>
 
         ${inventorySubTab === 'stock' ? `
-          <p class="text-xs text-slate-500 mb-4">💡 যেকোনো পণ্যের বক্সে ক্লিক করলে <b>বর্তমান স্টক</b>, <b>ডিফল্ট বিক্রয়মূল্য সেট</b> (প্যাকেজের ক্ষেত্রে প্যাকেজ কেনা রেটসহ) এবং <b>গত ১৫ দিনের বিক্রয় হিসাব</b> দেখাবে।</p>
-          <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-            ${state.products.map(p => `
+          <p class="text-xs text-slate-500 mb-4">💡 যেকোনো পণ্যের বক্সে ক্লিক করলে <b>বর্তমান স্টক</b>, <b>গত ১৫ দিনের বিক্রয় হিসাব</b> এবং <b>ডিফল্ট বিক্রয়মূল্য</b> সেট করা যাবে।</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 mb-6">
+            ${stockedProducts.map(p => `
               <div onclick="openProductDetailModal('${p.id}')" class="bg-white rounded-2xl border border-slate-200 hover:border-emerald-500 hover:shadow-md p-4 cursor-pointer transition flex flex-col justify-between">
                 <div>
                   <div class="flex items-center justify-between gap-2 mb-2">
-                    <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold ${catBadge(p.pnlCat)}">${p.isPackage ? 'প্যাকেজ' : catLabel(p.pnlCat)}</span>
+                    <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold ${catBadge(p.pnlCat)}">${catLabel(p.pnlCat)}</span>
                     <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
                   </div>
                   <h4 class="font-bold text-sm sm:text-base text-slate-800 leading-snug mb-3">${p.name}</h4>
                 </div>
                 <div class="pt-3 border-t border-slate-100">
-                  ${p.isPackage ? `
-                    <div class="text-xs font-semibold text-indigo-600 flex items-center gap-1">
-                      <i data-lucide="link" class="w-3.5 h-3.5"></i> রিফিল স্টকের সাথে যুক্ত
-                    </div>
-                  ` : `
-                    <div class="text-base font-extrabold text-emerald-700">
-                      ${p.type === 'oil_dual' ? `${fmtNum(p.intactDrums)} ড্রাম | ${fmtNum(p.looseLiters)} লি.` : `${fmtNum(p.stock)} ${p.unit}`}
-                    </div>
-                  `}
+                  <div class="text-base font-extrabold text-emerald-700">
+                    ${p.type === 'oil_dual' ? `${fmtNum(p.intactDrums)} ড্রাম | ${fmtNum(p.looseLiters)} লি.` : `${fmtNum(p.stock)} ${p.unit}`}
+                  </div>
                 </div>
               </div>
             `).join('')}
+          </div>
+
+          <!-- Package Products Section (No separate stock; linked to Refill) -->
+          <div class="bg-white rounded-2xl border border-emerald-200 p-4 shadow-xs">
+            <h4 class="font-bold text-sm text-emerald-900 mb-1 flex items-center gap-2">
+              <i data-lucide="package" class="w-4 h-4 text-emerald-600"></i> গ্যাস প্যাকেজ রেট সেটআপ (রিফিল স্টকের সাথে যুক্ত)
+            </h4>
+            <p class="text-[11px] text-slate-500 mb-3">প্যাকেজের আলাদা স্টক রাখা হয় না। প্যাকেজ বিক্রি করলে যুক্ত রিফিলের স্টক থেকে কমবে এবং লাভের হিসাবে <b>রিফিলের FIFO ক্রয়মূল্য + প্যাকেজের বর্তমান কেনা রেট</b> যোগ হবে।</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              ${packageProducts.map(pkg => {
+                const ref = state.products.find(x => x.id === pkg.linkedRefillId);
+                return `
+                  <div onclick="openProductDetailModal('${pkg.id}')" class="bg-emerald-50/50 hover:bg-emerald-50 rounded-xl border border-emerald-200 hover:border-emerald-500 p-3.5 cursor-pointer transition">
+                    <div class="flex items-center justify-between mb-1.5">
+                      <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">প্যাকেজ</span>
+                      <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 text-emerald-600"></i>
+                    </div>
+                    <h5 class="font-bold text-sm text-slate-800 leading-snug mb-1.5">${pkg.name}</h5>
+                    <p class="text-[11px] text-slate-500">যুক্ত রিফিল স্টক: <b class="text-emerald-700">${ref ? fmtNum(ref.stock) : 0} ${pkg.unit}</b></p>
+                  </div>
+                `;
+              }).join('')}
+            </div>
           </div>
         ` : `
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -1557,7 +1754,9 @@
                     ${state.companies.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
                   </select>
                 </div>
-                <select id="purch-prod" name="productId" onchange="onPurchProdChange()" class="w-full px-3 py-2 rounded-xl border text-sm bg-white">${purchasableProducts.map(p => `<option value="${p.id}">${p.name}</option>`).join('')}</select>
+                <select id="purch-prod" name="productId" onchange="onPurchProdChange()" class="w-full px-3 py-2 rounded-xl border text-sm bg-white">
+                  ${stockedProducts.map(p => `<option value="${p.id}">${p.name}</option>`).join('')}
+                </select>
                 <div class="grid grid-cols-2 gap-2">
                   <div><label id="purch-qty-lbl" class="text-xs text-slate-600">পরিমাণ</label><input id="purch-qty" type="number" step="0.01" min="0.1" name="qty" oninput="calcPurch()" required class="w-full px-3 py-2 rounded-xl border text-sm" /></div>
                   <div><label class="text-xs text-slate-600">ক্রয় দর (৳)</label><input id="purch-price" type="number" step="0.01" min="0" name="unitPrice" oninput="calcPurch()" required class="w-full px-3 py-2 rounded-xl border text-sm" /></div>
@@ -1592,19 +1791,15 @@
 
     function openProductDetailModal(pid) {
       const p = state.products.find(x => x.id === pid); if (!p) return;
-      const linkedRefill = p.isPackage ? state.products.find(x => x.id === p.linkedRefillId) : null;
+      const isPkg = p.type === 'package';
+      const refProd = isPkg ? state.products.find(x => x.id === p.linkedRefillId) : null;
 
-      // Stock Badge Text for Top Right of Modal Content
-      let stockBadgeText = '';
-      if (p.isPackage) {
-        stockBadgeText = `যুক্ত রিফিল স্টক: ${fmtNum(linkedRefill ? linkedRefill.stock : 0)} ${p.unit}`;
-      } else if (p.type === 'oil_dual') {
-        stockBadgeText = `ইনট্যাক্ট: ${fmtNum(p.intactDrums)} ড্রাম | খুচরা: ${fmtNum(p.looseLiters)} লিটার`;
-      } else {
-        stockBadgeText = `বর্তমান স্টক: ${fmtNum(p.stock)} ${p.unit}`;
-      }
+      const stockBadgeText = p.type === 'oil_dual'
+        ? `ইনট্যাক্ট: ${fmtNum(p.intactDrums)} ড্রাম | খুচরা: ${fmtNum(p.looseLiters)} লি.`
+        : isPkg
+          ? `যুক্ত রিফিল স্টক: ${refProd ? fmtNum(refProd.stock) : 0} ${p.unit}`
+          : `বর্তমান স্টক: ${fmtNum(p.stock)} ${p.unit}`;
 
-      // Build Last 15 Days Sales History (ending on state.workingDate)
       const startDate = addDays(state.workingDate, -14);
       const dayMap = {};
       state.sales.forEach(s => {
@@ -1633,38 +1828,38 @@
       const histRows = Object.keys(dayMap).sort((a, b) => b.localeCompare(a));
       const total15Qty = histRows.reduce((a, d) => a + dayMap[d].qty, 0);
       const total15Amt = histRows.reduce((a, d) => a + dayMap[d].amount, 0);
-      const activeBatches = p.isPackage ? (linkedRefill ? linkedRefill.batches : []) : p.batches;
 
-      openModal(`পণ্য বিবরণ: ${p.name}`, `
+      const modalTitleHtml = `
+        <div class="flex flex-wrap items-center justify-between gap-2 w-full pr-2">
+          <span class="truncate">${p.name}</span>
+          <span class="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold shrink-0">${stockBadgeText}</span>
+        </div>
+      `;
+
+      openModal(modalTitleHtml, `
         <div class="space-y-5">
-          <!-- Top Right Stock Badge -->
-          <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
-            <span class="text-xs font-semibold text-slate-500">${p.isPackage ? 'প্যাকেজ পণ্য (রিফিল স্টক থেকে কমে)' : 'স্টক ও মূল্য সেটিংস'}</span>
-            <span class="px-3.5 py-1.5 rounded-xl bg-emerald-100 text-emerald-800 text-xs sm:text-sm font-extrabold">${stockBadgeText}</span>
-          </div>
-
-          <!-- Default Selling Price Form (NO buyPrice for normal/oil; packageRate + sellPrice for packages) -->
+          <!-- Default Selling Price Setup (NO Buy Price for standard products; Package Rate ONLY for packages) -->
           <form onsubmit="saveProdEdit(event,'${p.id}')" class="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
-            <h4 class="font-bold text-sm text-slate-800">${p.isPackage ? 'প্যাকেজ রেট ও ডিফল্ট বিক্রয়মূল্য' : 'ডিফল্ট বিক্রয়মূল্য সেট করুন'}</h4>
+            <h4 class="font-bold text-sm text-slate-800">${isPkg ? 'প্যাকেজের বর্তমান কেনা রেট ও ডিফল্ট বিক্রয়মূল্য' : 'ডিফল্ট বিক্রয়মূল্য সেটআপ'}</h4>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              ${p.isPackage ? `
+              ${isPkg ? `
                 <div>
-                  <label class="text-xs font-semibold text-slate-600">প্যাকেজের বর্তমান কেনা দাম / খালি সিলিন্ডার রেট (৳)</label>
-                  <input name="packageRate" type="number" step="0.01" min="0" value="${p.packageRate || 0}" required class="w-full px-3 py-1.5 rounded-lg border bg-white text-sm font-bold text-indigo-700 mt-1" />
+                  <label class="text-xs font-semibold text-amber-800">প্যাকেজের বর্তমান কেনা দাম / খালি সিলিন্ডার রেট (৳)</label>
+                  <input name="packageRate" type="number" step="0.01" value="${p.packageRate||0}" required class="w-full px-3 py-2 rounded-lg border border-amber-300 bg-white text-sm font-bold mt-1" />
                 </div>
               ` : ''}
               <div>
                 <label class="text-xs font-semibold text-slate-600">ডিফল্ট বিক্রয়মূল্য (৳ ${p.type==='oil_dual'?'/লিটার':''})</label>
-                <input name="sellPrice" type="number" step="0.01" min="0" value="${p.sellPrice}" required class="w-full px-3 py-1.5 rounded-lg border bg-white text-sm font-bold text-emerald-700 mt-1" />
+                <input name="sellPrice" type="number" step="0.01" value="${p.sellPrice}" required class="w-full px-3 py-2 rounded-lg border bg-white text-sm font-bold text-emerald-700 mt-1" />
               </div>
               ${p.type === 'oil_dual' ? `
                 <div>
                   <label class="text-xs font-semibold text-slate-600">পূর্ণ ড্রাম ডিফল্ট বিক্রয়মূল্য (৳)</label>
-                  <input name="drumSellPrice" type="number" step="0.01" min="0" value="${p.drumSellPrice||25000}" class="w-full px-3 py-1.5 rounded-lg border bg-white text-sm font-bold text-emerald-700 mt-1" />
+                  <input name="drumSellPrice" type="number" step="0.01" value="${p.drumSellPrice||25000}" class="w-full px-3 py-2 rounded-lg border bg-white text-sm font-bold text-emerald-700 mt-1" />
                 </div>
               ` : ''}
             </div>
-            <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs">সেভ করুন</button>
+            <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs">ডিফল্ট মূল্য সেভ করুন</button>
           </form>
 
           <!-- Last 15 Days Sales History -->
@@ -1684,28 +1879,26 @@
             </div>
           </div>
 
-          <!-- Active FIFO Batches Transparency -->
-          <div>
-            <h4 class="font-bold text-xs text-slate-600 mb-1.5">${p.isPackage ? 'যুক্ত রিফিলের সক্রিয় FIFO ব্যাচসমূহ' : 'সক্রিয় FIFO ক্রয় ব্যাচসমূহ'} (${activeBatches.length} টি)</h4>
-            <div class="flex flex-wrap gap-2">
-              ${activeBatches.length === 0 ? `<span class="text-xs text-slate-400">কোনো ব্যাচ মজুদ নেই</span>` :
-                activeBatches.map(b => `<span class="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-semibold">${b.date}: ${fmtNum(b.qty)} @ ${fmtTaka(b.unitCost)}</span>`).join('')}
+          ${!isPkg ? `
+            <div>
+              <h4 class="font-bold text-xs text-slate-600 mb-1.5">সক্রিয় FIFO ক্রয় ব্যাচসমূহ (${(p.batches||[]).length} টি)</h4>
+              <div class="flex flex-wrap gap-2">
+                ${(p.batches||[]).length === 0 ? `<span class="text-xs text-slate-400">কোনো ব্যাচ মজুদ নেই</span>` :
+                  p.batches.map(b => `<span class="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-semibold">${b.date}: ${fmtNum(b.qty)} @ ${fmtTaka(b.unitCost)}</span>`).join('')}
+              </div>
             </div>
-          </div>
+          ` : ''}
         </div>
       `, 'max-w-2xl');
     }
 
     function saveProdEdit(e, id) {
       e.preventDefault(); const fd = new FormData(e.target); const p = state.products.find(x => x.id === id);
-      if (p.isPackage && fd.get('packageRate') !== null) {
-        p.packageRate = parseFloat(fd.get('packageRate')) || 0;
-      }
+      if (!p) return;
       p.sellPrice = parseFloat(fd.get('sellPrice')) || 0;
-      if (p.type === 'oil_dual' && fd.get('drumSellPrice') !== null) {
-        p.drumSellPrice = parseFloat(fd.get('drumSellPrice')) || 0;
-      }
-      saveState(); closeModal(); showToast('ডিফল্ট মূল্য সেভ হয়েছে!'); renderCurrentTab();
+      if (p.type === 'package' && fd.get('packageRate') !== null) p.packageRate = parseFloat(fd.get('packageRate')) || 0;
+      if (p.type === 'oil_dual' && fd.get('drumSellPrice')) p.drumSellPrice = parseFloat(fd.get('drumSellPrice')) || 0;
+      saveState(); closeModal(); showToast('ডিফল্ট মূল্য আপডেট হয়েছে!'); renderCurrentTab();
     }
 
     function openBreakDrumModal(pid) {
@@ -1920,7 +2113,7 @@
     }
 
     /*************************************************************************
-     * ১৩. দৈনিক ক্যাশ মিলানো (8-Point + Gas/Diesel Sold Boxes FIRST in Details)
+     * ১৩. দৈনিক ক্যাশ মিলানো
      *************************************************************************/
     function renderDailyCash(container) {
       const r = getDayReconciliationData(cashDate);
@@ -2099,7 +2292,7 @@
           };
           state.workingDate = nextDate;
           cashDate = nextDate;
-          saveState();
+          saveState(true);
           showToast(`হিসাব শেষ হয়েছে! নতুন তারিখ: ${nextDate}`);
           renderSidebar();
           renderCurrentTab();
@@ -2177,9 +2370,9 @@
     }
 
     /*************************************************************************
-     * ১৪. লাভ-ক্ষতি (Daily Status + Strict Monthly Closing + Separate Net Cash Diff)
+     * ১৪. লাভ-ক্ষতি (Daily Status, Month Closing after Last Date, Separate Cash Diff)
      *************************************************************************/
-    function computePeriodPnL(mode, key) {
+    function computePeriodProfitData(mode, key) {
       const match = d => mode === 'daily' ? d === key : d.startsWith(key);
       const petrol = state.products.find(p => p.id === 'p10');
       const octane = state.products.find(p => p.id === 'p11');
@@ -2226,83 +2419,78 @@
         else if (r.pnlCat === 'oil') oilProfit += prof;
         else stoveProfit += prof;
       });
-      const grossProfit = Number((totalRev - totalCost).toFixed(2));
+      const grossProfit = totalRev - totalCost;
       const generalExp = state.expenses.filter(e => match(e.date) && !e.autoSource).reduce((a, b) => a + Number(b.amount || 0), 0);
       const staffExp = state.expenses.filter(e => match(e.date) && e.autoSource === 'staff').reduce((a, b) => a + Number(b.amount || 0), 0);
-      const netCashDiff = Number((monthlySurplusTotal - monthlyShortageTotal).toFixed(2));
 
-      return { rows, gasProfit, oilProfit, stoveProfit, totalRev, totalCost, grossProfit, generalExp, staffExp, closingRows, monthlyShortageTotal, monthlySurplusTotal, netCashDiff };
+      return { rows, gasProfit, oilProfit, stoveProfit, totalRev, totalCost, grossProfit, generalExp, staffExp, closingRows, monthlyShortageTotal, monthlySurplusTotal };
     }
 
     function renderProfitReport(container) {
       const periodKey = profitMode === 'daily' ? profitDate : profitMonth;
-      const calc = computePeriodPnL(profitMode, periodKey);
-      const isDailyClosed = profitMode === 'daily' && !!(state.dailyCash[profitDate]?.closed);
-      const closedMonthData = profitMode === 'monthly' ? (state.closedMonths[profitMonth] || null) : null;
+      const d = computePeriodProfitData(profitMode, periodKey);
 
-      // Expense Summary (NEVER includes cash shortage / less!)
-      let totalExpenseSummary = Number((calc.generalExp + calc.staffExp).toFixed(2));
-      let netProfit = Number((calc.grossProfit - totalExpenseSummary).toFixed(2));
-      if (profitMode === 'monthly' && closedMonthData) {
-        totalExpenseSummary = closedMonthData.totalExpenses;
-        netProfit = closedMonthData.netProfit;
-      }
+      const isDailyClosed = !!(state.dailyCash[profitDate] && state.dailyCash[profitDate].closed);
+      const closedMonthData = profitMode === 'monthly' ? state.closedMonths[profitMonth] : null;
+      const lastDateOfMonth = profitMode === 'monthly' ? getLastDateOfMonth(profitMonth) : '';
+      const canCloseMonth = profitMode === 'monthly' && !closedMonthData && (state.workingDate >= lastDateOfMonth || sysTodayStr() >= lastDateOfMonth);
 
-      const netCashDiffBadge = calc.netCashDiff > 0
-        ? `<span class="px-3 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-extrabold">প্লাস (+${fmtTaka(calc.netCashDiff)} বেশি আছে)</span>`
-        : calc.netCashDiff < 0
-          ? `<span class="px-3 py-1 rounded-lg bg-rose-100 text-rose-700 font-extrabold">মাইনাস (-${fmtTaka(Math.abs(calc.netCashDiff))} কম আছে)</span>`
-          : `<span class="px-3 py-1 rounded-lg bg-blue-100 text-blue-800 font-extrabold">সঠিক (০ ৳)</span>`;
+      const bankInterest = closedMonthData ? Number(closedMonthData.bankInterest || 0) : 0;
+      const extraExpensesList = closedMonthData ? (closedMonthData.extraExpenses || []) : [];
+      const extraExpTotal = extraExpensesList.reduce((a, b) => a + Number(b.amount || 0), 0);
+
+      // NOTE: Cash shortage ("লেস বাবদ খরচ") is NOT added or subtracted from expenses or profit!
+      const totalExpenseSummary = d.generalExp + d.staffExp + (profitMode === 'monthly' ? (bankInterest + extraExpTotal) : 0);
+      const netProfit = d.grossProfit - totalExpenseSummary;
+      const netCashDiff = Number((d.monthlySurplusTotal - d.monthlyShortageTotal).toFixed(2));
 
       container.innerHTML = `
         <div class="bg-white rounded-2xl border p-4 mb-5 flex flex-wrap justify-between items-center gap-3">
-          <div class="flex gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <button onclick="profitMode='daily'; renderCurrentTab()" class="px-4 py-2 rounded-xl text-sm font-bold ${profitMode==='daily'?'bg-emerald-600 text-white':'bg-slate-100'}">দৈনিক হিসাব</button>
             <button onclick="profitMode='monthly'; renderCurrentTab()" class="px-4 py-2 rounded-xl text-sm font-bold ${profitMode==='monthly'?'bg-emerald-600 text-white':'bg-slate-100'}">মাসিক হিসাব</button>
+            ${profitMode === 'daily' ? `
+              <span class="px-3 py-1 rounded-full text-xs font-bold ${isDailyClosed ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
+                ${isDailyClosed ? '✅ ক্লোজড (ক্যাশ মিলানো শেষ)' : '⏳ চলমান — ক্যাশ মিলানো শেষ হয়নি'}
+              </span>
+            ` : closedMonthData ? `
+              <span class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">🔒 মাস ক্লোজ করা হয়েছে (${closedMonthData.closedAt})</span>
+            ` : `
+              <span class="px-3 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700">চলমান মাস</span>
+            `}
           </div>
-          ${profitMode === 'daily' ? `<input type="date" value="${profitDate}" onchange="profitDate=this.value; renderCurrentTab()" class="px-3 py-2 rounded-xl border text-sm font-bold" />` : `<input type="month" value="${profitMonth}" onchange="profitMonth=this.value; renderCurrentTab()" class="px-3 py-2 rounded-xl border text-sm font-bold" />`}
+          <div class="flex flex-wrap items-center gap-2">
+            ${profitMode === 'daily'
+              ? `<input type="date" value="${profitDate}" onchange="profitDate=this.value; renderCurrentTab()" class="px-3 py-2 rounded-xl border text-sm font-bold" />`
+              : `<input type="month" value="${profitMonth}" onchange="profitMonth=this.value; renderCurrentTab()" class="px-3 py-2 rounded-xl border text-sm font-bold" />
+                 ${!closedMonthData ? `
+                   <button onclick="openCloseMonthModal('${profitMonth}')" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition ${canCloseMonth ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs' : 'bg-slate-200 text-slate-500 cursor-not-allowed'}" title="${canCloseMonth ? 'মাসের হিসাব ক্লোজ করুন' : lastDateOfMonth + ' বা তার পরে ক্লোজ করা যাবে'}">
+                     🔒 মাসের হিসাব ক্লোজ করুন
+                   </button>
+                 ` : ''}`
+            }
+          </div>
         </div>
-
-        <!-- Daily Status Banner OR Monthly Closing Banner -->
-        ${profitMode === 'daily' ? `
-          <div class="mb-5 p-4 rounded-2xl border font-bold text-sm ${isDailyClosed ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-900'}">
-            ${isDailyClosed ? '✅ দৈনিক হিসাব ক্লোজড (ক্যাশ মিলানো সম্পন্ন)' : '⏳ চলমান হিসাব — দৈনিক ক্যাশ মিলানো শেষ না করা পর্যন্ত আজকের লাভ-ক্ষতি ক্লোজ হবে না'}
-          </div>
-        ` : `
-          <div class="mb-5 p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${closedMonthData ? 'bg-emerald-50 border-emerald-200' : 'bg-indigo-50 border-indigo-200'}">
-            <div>
-              <h4 class="font-bold text-sm ${closedMonthData ? 'text-emerald-900' : 'text-indigo-950'}">
-                ${closedMonthData ? `✅ মাসিক হিসাব ক্লোজড (${profitMonth} — ক্লোজ তারিখ: ${closedMonthData.closedAt})` : `মাসিক হিসাব (${profitMonth} — শুধুমাত্র এই মাসের ডাটা)`}
-              </h4>
-              ${!closedMonthData ? `<p class="text-xs text-indigo-700 mt-0.5">মাসের শেষ তারিখ (${getLastDateOfMonth(profitMonth)}) বা তার পরে অতিরিক্ত খরচ ও ব্যাংক ইন্টারেস্ট দিয়ে মাস ক্লোজ করতে পারবেন।</p>` : ''}
-            </div>
-            ${!closedMonthData ? `
-              <button onclick="tryOpenCloseMonthModal('${profitMonth}')" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-sm transition">
-                🔒 মাসের হিসাব ক্লোজ করুন
-              </button>
-            ` : `<span class="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">✅ লক করা হয়েছে</span>`}
-          </div>
-        `}
 
         <!-- Category-wise Profit Summary Cards -->
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          ${kpiCard('গ্যাস থেকে লাভ', fmtTaka(calc.gasProfit), 'FIFO + প্যাকেজ রেট অনুযায়ী', 'flame', 'emerald')}
-          ${kpiCard('তেল থেকে লাভ', fmtTaka(calc.oilProfit), 'ডিজেল, পেট্রোল ও অকটেন', 'droplet', 'amber')}
-          ${kpiCard('চুলা ও পার্টস থেকে লাভ', fmtTaka(calc.stoveProfit), 'চুলা ও পার্টস বিক্রি', 'wrench', 'indigo')}
-          ${kpiCard('মোট গ্রস লাভ', fmtTaka(calc.grossProfit), `মোট বিক্রি: ${fmtTaka(calc.totalRev)}`, 'trending-up', 'blue')}
+          ${kpiCard('গ্যাস থেকে লাভ', fmtTaka(d.gasProfit), 'FIFO ক্রয়মূল্য অনুযায়ী', 'flame', 'emerald')}
+          ${kpiCard('তেল থেকে লাভ', fmtTaka(d.oilProfit), 'ডিজেল, পেট্রোল ও অকটেন', 'droplet', 'amber')}
+          ${kpiCard('চুলা ও পার্টস থেকে লাভ', fmtTaka(d.stoveProfit), 'চুলা ও পার্টস বিক্রি', 'wrench', 'indigo')}
+          ${kpiCard('মোট গ্রস লাভ', fmtTaka(d.grossProfit), `মোট বিক্রি: ${fmtTaka(d.totalRev)}`, 'trending-up', 'blue')}
         </div>
 
         <!-- Product-wise Sales & Exact FIFO Profit Table -->
         <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs mb-6">
-          <div class="p-4 border-b bg-slate-50 font-bold text-base text-slate-800">পণ্যভিত্তিক বিক্রয় ও সঠিক FIFO লাভ</div>
+          <div class="p-4 border-b bg-slate-50 font-bold text-base text-slate-800">পণ্যভিত্তিক বিক্রয় ও সঠিক FIFO লাভ (${periodKey})</div>
           <div class="overflow-x-auto">
             <table class="w-full text-xs sm:text-sm text-left">
               <thead class="bg-slate-50 border-b text-slate-600">
                 <tr><th class="px-4 py-2.5">পণ্যের নাম</th><th class="px-4 py-2.5 text-center">বিক্রিত পরিমাণ</th><th class="px-4 py-2.5 text-right">মোট বিক্রয়</th><th class="px-4 py-2.5 text-right">FIFO ক্রয়মূল্য</th><th class="px-4 py-2.5 text-right">লাভ</th></tr>
               </thead>
               <tbody class="divide-y">
-                ${calc.rows.length === 0 ? `<tr><td colspan="5" class="text-center py-6 text-slate-400">এই সময়ে কোনো বিক্রি নেই</td></tr>` :
-                  calc.rows.map(r => `<tr><td class="px-4 py-2.5 font-medium">${r.name}</td><td class="px-4 py-2.5 text-center font-bold">${fmtNum(r.qty)} ${r.unit}</td><td class="px-4 py-2.5 text-right">${fmtTaka(r.rev)}</td><td class="px-4 py-2.5 text-right text-slate-500">${fmtTaka(r.cost)}</td><td class="px-4 py-2.5 text-right font-bold text-emerald-700">${fmtTaka(r.rev - r.cost)}</td></tr>`).join('')}
+                ${d.rows.length === 0 ? `<tr><td colspan="5" class="text-center py-6 text-slate-400">এই সময়ে কোনো বিক্রি নেই</td></tr>` :
+                  d.rows.map(r => `<tr><td class="px-4 py-2.5 font-medium">${r.name}</td><td class="px-4 py-2.5 text-center font-bold">${fmtNum(r.qty)} ${r.unit}</td><td class="px-4 py-2.5 text-right">${fmtTaka(r.rev)}</td><td class="px-4 py-2.5 text-right text-slate-500">${fmtTaka(r.cost)}</td><td class="px-4 py-2.5 text-right font-bold text-emerald-700">${fmtTaka(r.rev - r.cost)}</td></tr>`).join('')}
               </tbody>
             </table>
           </div>
@@ -2312,11 +2500,15 @@
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 mb-6">
           <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
             <h3 class="font-bold text-base text-slate-800 border-b pb-2">খরচের সামারি (${periodKey})</h3>
-            <div class="flex justify-between text-sm"><span>সাধারণ দৈনিক খরচ:</span><b class="text-rose-600">${fmtTaka(calc.generalExp)}</b></div>
-            <div class="flex justify-between text-sm"><span>স্টাফ বেতন খরচ:</span><b class="text-rose-600">${fmtTaka(calc.staffExp)}</b></div>
+            <div class="flex justify-between text-sm"><span>সাধারণ দৈনিক খরচ:</span><b class="text-rose-600">${fmtTaka(d.generalExp)}</b></div>
+            <div class="flex justify-between text-sm"><span>স্টাফ বেতন খরচ:</span><b class="text-rose-600">${fmtTaka(d.staffExp)}</b></div>
             ${profitMode === 'monthly' && closedMonthData ? `
-              <div class="flex justify-between text-sm"><span>ব্যাংক ইন্টারেস্ট বাবদ খরচ:</span><b class="text-rose-600">${fmtTaka(closedMonthData.bankInterest)}</b></div>
-              ${(closedMonthData.extraExpenses || []).map(ex => `<div class="flex justify-between text-sm"><span>অতিরিক্ত খরচ (${esc(ex.desc)}):</span><b class="text-rose-600">${fmtTaka(ex.amount)}</b></div>`).join('')}
+              <div class="flex justify-between text-sm text-amber-800"><span>ব্যাংক ইন্টারেস্ট বাবদ খরচ:</span><b>${fmtTaka(bankInterest)}</b></div>
+              ${extraExpensesList.map(ex => `<div class="flex justify-between text-sm text-slate-600"><span>অতিরিক্ত খরচ (${esc(ex.desc)}):</span><b class="text-rose-600">${fmtTaka(ex.amount)}</b></div>`).join('')}
+            ` : profitMode === 'monthly' ? `
+              <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-100 text-xs text-indigo-800">
+                💡 মাসের শেষ তারিখ (<b>${lastDateOfMonth}</b>) বা তার পরে <b>"মাসের হিসাব ক্লোজ করুন"</b> বাটনে ক্লিক করে <b>ব্যাংক ইন্টারেস্ট</b> ও <b>অতিরিক্ত খরচ</b> যোগ করে চূড়ান্ত নিট লাভ ক্লোজ করতে পারবেন।
+              </div>
             ` : ''}
             <div class="flex justify-between text-base font-extrabold border-t pt-2.5 text-rose-700">
               <span>মোট খরচ সামারি:</span><span>${fmtTaka(totalExpenseSummary)}</span>
@@ -2324,32 +2516,36 @@
           </div>
 
           <div class="lg:col-span-5 bg-gradient-to-br ${netProfit >= 0 ? 'from-emerald-600 to-teal-700' : 'from-rose-600 to-rose-700'} text-white rounded-2xl p-6 shadow-md flex flex-col justify-center">
-            <p class="text-sm text-white/80 font-medium">${profitMode === 'monthly' && closedMonthData ? 'চূড়ান্ত মাসিক নিট লাভ (ক্লোজড)' : 'সর্বমোট নিট লাভ (Net Profit)'}</p>
+            <p class="text-sm text-white/80 font-medium">${closedMonthData ? 'চূড়ান্ত ক্লোজড নিট লাভ' : 'সর্বমোট নিট লাভ (Net Profit)'}</p>
             <p class="text-4xl font-extrabold mt-2">${fmtTaka(netProfit)}</p>
             <div class="mt-4 pt-4 border-t border-white/20 text-xs space-y-1 text-white/90">
-              <div class="flex justify-between"><span>মোট গ্রস লাভ:</span><b>${fmtTaka(calc.grossProfit)}</b></div>
+              <div class="flex justify-between"><span>মোট গ্রস লাভ:</span><b>${fmtTaka(d.grossProfit)}</b></div>
               <div class="flex justify-between"><span>বাদ মোট খরচ সামারি:</span><b>- ${fmtTaka(totalExpenseSummary)}</b></div>
             </div>
           </div>
         </div>
 
         ${profitMode === 'monthly' ? `
+          <!-- Separate Monthly Cash Diff Summary (NOT added/subtracted from Profit) -->
           <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
             <div class="p-4 border-b flex flex-wrap justify-between items-center gap-3 bg-slate-50">
               <div>
-                <h3 class="font-bold text-base text-slate-800">মাসিক দৈনিক ক্যাশ কম-বেশি তালিকা (${profitMonth})</h3>
-                <p class="text-[11px] text-slate-500">এটি আলাদা তথ্যমূলক হিসাব — খরচ বা লাভের সাথে যোগ/বিয়োগ করা হয়নি</p>
+                <h3 class="font-bold text-base text-slate-800">মাসিক দৈনিক ক্যাশ কম-বেশি সারসংক্ষেপ (${profitMonth})</h3>
+                <p class="text-[11px] text-slate-500">এটি শুধু আলাদা তথ্য হিসেবে দেখানো হয়েছে (খরচ বা লাভের সাথে যোগ/বিয়োগ করা হয়নি)</p>
               </div>
-              <div class="flex flex-wrap items-center gap-2 text-xs">
-                <span class="font-bold text-slate-700">এই মাসে মোট কম-বেশি মিলিয়ে:</span>
-                ${netCashDiffBadge}
+              <div class="flex flex-wrap items-center gap-2 text-xs font-bold">
+                <span class="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-700">মোট বেশি: +${fmtTaka(d.monthlySurplusTotal)}</span>
+                <span class="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-700">মোট কম: -${fmtTaka(d.monthlyShortageTotal)}</span>
+                <span class="px-3 py-1 rounded-lg ${netCashDiff > 0 ? 'bg-emerald-600 text-white' : netCashDiff < 0 ? 'bg-rose-600 text-white' : 'bg-blue-600 text-white'}">
+                  মাস শেষে ক্যাশ অবস্থা: ${netCashDiff > 0 ? 'প্লাস (+) ' + fmtTaka(netCashDiff) : netCashDiff < 0 ? 'মাইনাস (-) ' + fmtTaka(Math.abs(netCashDiff)) : 'সঠিক (০ ৳)'}
+                </span>
               </div>
             </div>
             <table class="w-full text-xs sm:text-sm text-left">
               <thead class="bg-slate-50 border-b text-slate-600"><tr><th class="px-4 py-2.5">তারিখ</th><th class="px-4 py-2.5 text-right">হিসাবের ক্যাশ</th><th class="px-4 py-2.5 text-right">প্রাপ্ত ক্যাশ</th><th class="px-4 py-2.5 text-right">কম / বেশি</th></tr></thead>
               <tbody class="divide-y">
-                ${calc.closingRows.length === 0 ? `<tr><td colspan="4" class="text-center py-6 text-slate-400">এই মাসে কোনো দৈনিক ক্যাশ ক্লোজিং নেই</td></tr>` :
-                  calc.closingRows.map(r => `<tr><td class="px-4 py-2.5 font-medium">${r.date}</td><td class="px-4 py-2.5 text-right">${fmtTaka(r.expected)}</td><td class="px-4 py-2.5 text-right font-bold">${fmtTaka(r.actual)}</td><td class="px-4 py-2.5 text-right font-bold ${r.diff<0?'text-rose-600':r.diff>0?'text-emerald-600':'text-blue-600'}">${r.diff<0?'কম '+fmtTaka(Math.abs(r.diff)):r.diff>0?'বেশি '+fmtTaka(r.diff):'সঠিক'}</td></tr>`).join('')}
+                ${d.closingRows.length === 0 ? `<tr><td colspan="4" class="text-center py-6 text-slate-400">এই মাসে কোনো দৈনিক ক্যাশ ক্লোজিং নেই</td></tr>` :
+                  d.closingRows.map(r => `<tr><td class="px-4 py-2.5 font-medium">${r.date}</td><td class="px-4 py-2.5 text-right">${fmtTaka(r.expected)}</td><td class="px-4 py-2.5 text-right font-bold">${fmtTaka(r.actual)}</td><td class="px-4 py-2.5 text-right font-bold ${r.diff<0?'text-rose-600':r.diff>0?'text-emerald-600':'text-blue-600'}">${r.diff<0?'কম '+fmtTaka(Math.abs(r.diff)):r.diff>0?'বেশি '+fmtTaka(r.diff):'সঠিক'}</td></tr>`).join('')}
               </tbody>
             </table>
           </div>
@@ -2357,99 +2553,103 @@
       `;
     }
 
-    function tryOpenCloseMonthModal(ym) {
+    function openCloseMonthModal(ym) {
       const lastDate = getLastDateOfMonth(ym);
-      if (state.workingDate < lastDate) {
-        showToast(`এই মাসের শেষ তারিখ (${lastDate}) বা তার পরেই কেবল মাসের হিসাব ক্লোজ করা যাবে!`, 'warning');
+      if (state.workingDate < lastDate && sysTodayStr() < lastDate) {
+        showToast(`এই মাসের শেষ তারিখ (${lastDate})-এর আগে হিসাব ক্লোজ করা যাবে না!`, 'warning');
         return;
       }
-      monthCloseExtras = [{ desc: '', amount: '' }];
-      openCloseMonthModal(ym);
+      tempMonthExtraExpenses = [];
+      renderCloseMonthModalBody(ym);
     }
 
-    function openCloseMonthModal(ym) {
-      const calc = computePeriodPnL('monthly', ym);
+    function renderCloseMonthModalBody(ym) {
+      const d = computePeriodProfitData('monthly', ym);
+      const extraTotal = tempMonthExtraExpenses.reduce((a, b) => a + Number(b.amount || 0), 0);
+      const curBankInt = parseFloat(document.getElementById('cm-bank-int')?.value) || 0;
+      const finalNet = d.grossProfit - (d.generalExp + d.staffExp + curBankInt + extraTotal);
+
       openModal(`🔒 মাসের হিসাব ক্লোজ করুন (${ym})`, `
         <div class="space-y-4">
-          <div class="p-3 rounded-xl bg-slate-50 border text-xs space-y-1">
-            <div class="flex justify-between"><span>মোট গ্রস লাভ (${ym}):</span><b class="text-emerald-700">${fmtTaka(calc.grossProfit)}</b></div>
-            <div class="flex justify-between"><span>সাধারণ খরচ + স্টাফ বেতন:</span><b class="text-rose-600">${fmtTaka(calc.generalExp + calc.staffExp)}</b></div>
+          <div class="p-3.5 rounded-xl bg-slate-50 border text-xs sm:text-sm space-y-1.5">
+            <div class="flex justify-between"><span>শুধুমাত্র <b>${ym}</b> মাসের মোট গ্রস লাভ:</span><b class="text-emerald-700">${fmtTaka(d.grossProfit)}</b></div>
+            <div class="flex justify-between"><span>সাধারণ খরচ + স্টাফ বেতন:</span><b class="text-rose-600">- ${fmtTaka(d.generalExp + d.staffExp)}</b></div>
           </div>
 
-          <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">ব্যাংক ইন্টারেস্ট বাবদ খরচ (৳)</label>
-            <input id="mc-bank-interest" type="number" step="0.01" min="0" value="0" oninput="recalcMonthCloseSummary('${ym}')" class="w-full px-3 py-2 rounded-xl border text-sm font-bold text-rose-600" />
+          <!-- Bank Interest -->
+          <div class="p-3.5 rounded-xl bg-amber-50 border border-amber-200">
+            <label class="block text-xs font-bold text-amber-900 mb-1">ব্যাংক ইন্টারেস্ট বাবদ খরচ (৳)</label>
+            <input id="cm-bank-int" type="number" step="0.01" min="0" value="${curBankInt}" oninput="recalcCloseMonthPreview('${ym}')" class="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white font-bold text-sm" />
           </div>
 
-          <div>
-            <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-bold text-slate-700">অতিরিক্ত খরচ (যদি থাকে)</label>
-              <button type="button" onclick="monthCloseExtras.push({desc:'',amount:''}); openCloseMonthModal('${ym}')" class="text-xs font-bold text-emerald-600 hover:underline">+ খরচ যোগ করুন</button>
+          <!-- Extra Monthly Expenses -->
+          <div class="p-3.5 rounded-xl bg-slate-50 border space-y-2.5">
+            <h4 class="text-xs font-bold text-slate-700">অতিরিক্ত কোনো খরচ থাকলে যোগ করুন (ঐচ্ছিক)</h4>
+            <div class="grid grid-cols-12 gap-2">
+              <input id="cm-ex-desc" placeholder="খরচের বিবরণ..." class="col-span-6 px-2.5 py-1.5 rounded-lg border text-xs bg-white" />
+              <input id="cm-ex-amt" type="number" step="0.01" min="1" placeholder="টাকা (৳)" class="col-span-4 px-2.5 py-1.5 rounded-lg border text-xs bg-white" />
+              <button type="button" onclick="addTempMonthExtra('${ym}')" class="col-span-2 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">+ যোগ</button>
             </div>
-            <div class="space-y-2">
-              ${monthCloseExtras.map((row, idx) => `
-                <div class="flex gap-2">
-                  <input type="text" value="${esc(row.desc)}" oninput="monthCloseExtras[${idx}].desc=this.value" placeholder="খরচের বিবরণ" class="flex-1 px-3 py-1.5 rounded-lg border text-xs" />
-                  <input type="number" step="0.01" min="0" value="${row.amount}" oninput="monthCloseExtras[${idx}].amount=this.value; recalcMonthCloseSummary('${ym}')" placeholder="টাকা" class="w-28 px-3 py-1.5 rounded-lg border text-xs font-bold text-right" />
-                  <button type="button" onclick="monthCloseExtras.splice(${idx},1); openCloseMonthModal('${ym}')" class="px-2 text-rose-500 font-bold">✕</button>
-                </div>
-              `).join('')}
-            </div>
+            ${tempMonthExtraExpenses.length > 0 ? `
+              <div class="space-y-1 pt-1">
+                ${tempMonthExtraExpenses.map((ex, idx) => `
+                  <div class="flex justify-between items-center text-xs bg-white px-2.5 py-1.5 rounded-lg border">
+                    <span>${esc(ex.desc)}</span>
+                    <div class="flex items-center gap-2"><b class="text-rose-600">${fmtTaka(ex.amount)}</b><button type="button" onclick="tempMonthExtraExpenses.splice(${idx},1); renderCloseMonthModalBody('${ym}')" class="text-rose-500 font-bold">✕</button></div>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
           </div>
 
-          <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1.5 text-xs">
-            <div class="flex justify-between"><span>মোট অতিরিক্ত খরচ:</span><b id="mc-extra-tot" class="text-rose-600">৳0</b></div>
-            <div class="flex justify-between"><span>মোট খরচ সামারি:</span><b id="mc-exp-tot" class="text-rose-700">৳0</b></div>
-            <div class="flex justify-between border-t border-emerald-200 pt-2 text-base font-extrabold text-emerald-900">
-              <span>চূড়ান্ত নিট লাভ (Net Profit):</span><span id="mc-net-profit">৳0</span>
-            </div>
+          <div class="p-4 rounded-xl bg-emerald-600 text-white flex justify-between items-center">
+            <span class="font-bold text-sm">চূড়ান্ত নিট লাভ (${ym}):</span>
+            <span id="cm-final-net" class="text-2xl font-extrabold">${fmtTaka(finalNet)}</span>
           </div>
 
-          <div class="flex justify-end gap-2 pt-1">
+          <div class="flex justify-end gap-2">
             <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm font-medium">বাতিল</button>
-            <button type="button" onclick="confirmCloseMonth('${ym}')" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold">নিশ্চিত করে মাস ক্লোজ করুন</button>
+            <button type="button" onclick="confirmCloseMonth('${ym}')" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold">নিশ্চিত ও মাস ক্লোজ করুন</button>
           </div>
         </div>
       `, 'max-w-lg');
-      recalcMonthCloseSummary(ym);
     }
 
-    function recalcMonthCloseSummary(ym) {
-      const calc = computePeriodPnL('monthly', ym);
-      const bankInterest = parseFloat(document.getElementById('mc-bank-interest')?.value) || 0;
-      const totalExtraExp = monthCloseExtras.reduce((a, b) => a + (parseFloat(b.amount) || 0), 0);
-      const totalExpenses = Number((calc.generalExp + calc.staffExp + bankInterest + totalExtraExp).toFixed(2));
-      const netProfit = Number((calc.grossProfit - totalExpenses).toFixed(2));
+    function addTempMonthExtra(ym) {
+      const desc = document.getElementById('cm-ex-desc')?.value.trim();
+      const amt = parseFloat(document.getElementById('cm-ex-amt')?.value) || 0;
+      if (!desc || amt <= 0) { showToast('খরচের বিবরণ ও সঠিক টাকা দিন', 'warning'); return; }
+      tempMonthExtraExpenses.push({ desc, amount: amt });
+      renderCloseMonthModalBody(ym);
+    }
 
-      const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-      setT('mc-extra-tot', fmtTaka(totalExtraExp));
-      setT('mc-exp-tot', fmtTaka(totalExpenses));
-      setT('mc-net-profit', fmtTaka(netProfit));
+    function recalcCloseMonthPreview(ym) {
+      const d = computePeriodProfitData('monthly', ym);
+      const extraTotal = tempMonthExtraExpenses.reduce((a, b) => a + Number(b.amount || 0), 0);
+      const bankInt = parseFloat(document.getElementById('cm-bank-int')?.value) || 0;
+      const finalNet = d.grossProfit - (d.generalExp + d.staffExp + bankInt + extraTotal);
+      const el = document.getElementById('cm-final-net');
+      if (el) el.textContent = fmtTaka(finalNet);
     }
 
     function confirmCloseMonth(ym) {
-      const calc = computePeriodPnL('monthly', ym);
-      const bankInterest = parseFloat(document.getElementById('mc-bank-interest')?.value) || 0;
-      const extraExpenses = monthCloseExtras
-        .map(r => ({ desc: (r.desc || '').trim() || 'অতিরিক্ত খরচ', amount: parseFloat(r.amount) || 0 }))
-        .filter(r => r.amount > 0);
-      const totalExtraExp = extraExpenses.reduce((a, b) => a + b.amount, 0);
-      const totalExpenses = Number((calc.generalExp + calc.staffExp + bankInterest + totalExtraExp).toFixed(2));
-      const netProfit = Number((calc.grossProfit - totalExpenses).toFixed(2));
+      const d = computePeriodProfitData('monthly', ym);
+      const bankInt = parseFloat(document.getElementById('cm-bank-int')?.value) || 0;
+      const extraTotal = tempMonthExtraExpenses.reduce((a, b) => a + Number(b.amount || 0), 0);
+      const totalExp = d.generalExp + d.staffExp + bankInt + extraTotal;
+      const netProfit = Number((d.grossProfit - totalExp).toFixed(2));
 
       state.closedMonths[ym] = {
-        closed: true,
         closedAt: state.workingDate,
-        bankInterest,
-        extraExpenses,
-        totalExtraExp,
-        grossProfit: calc.grossProfit,
-        totalExpenses,
+        bankInterest: bankInt,
+        extraExpenses: [...tempMonthExtraExpenses],
+        grossProfit: d.grossProfit,
+        totalExpenses: totalExp,
         netProfit
       };
-      saveState();
+      saveState(true);
       closeModal();
-      showToast(`${ym} মাসের হিসাব সফলভাবে ক্লোজ করা হয়েছে!`);
+      showToast(`${ym} মাসের হিসাব সফলভাবে ক্লোজ করা হয়েছে!`);
       renderCurrentTab();
     }
 
@@ -2466,20 +2666,19 @@
       const f = e.target.files[0]; if (!f) return;
       const r = new FileReader();
       r.onload = ev => {
-        try { state = { ...getInitialState(), ...JSON.parse(ev.target.result) }; cashDate = state.workingDate; saveState(); showToast('রিস্টোর সফল!'); renderSidebar(); renderCurrentTab(); }
+        try { state = normalizeState(JSON.parse(ev.target.result)); cashDate = state.workingDate; saveState(true); showToast('রিস্টোর সফল!'); renderSidebar(); renderCurrentTab(); }
         catch { showToast('সঠিক ফাইল নয়!', 'error'); }
       };
       r.readAsText(f);
     }
 
     function loadDemoData() {
-      showConfirm('ডেমো ডাটা লোড', 'নমুনা স্টক, FIFO ব্যাচ (ভিন্ন ভিন্ন ক্রয়দর), লিংকড প্যাকেজ-রিফিল, ১৫ দিনের বিক্রয় হিস্ট্রি, পাইকারি/খুচরা কাস্টমার ও মাসিক লাভ-ক্ষতির ডেমো ডাটা লোড হবে। নিশ্চিত?', () => {
+      showConfirm('ডেমো ডাটা লোড', 'নমুনা স্টক, FIFO ব্যাচ (ভিন্ন ভিন্ন ক্রয়দর), প্যাকেজ-রিফিল লিংকড বিক্রি, পাইকারি/খুচরা কাস্টমার ও মাসিক লাভ-ক্ষতির ডেমো ডাটা লোড হবে। নিশ্চিত?', () => {
         const t = sysTodayStr();
         const d1 = addDays(t, -1), d3 = addDays(t, -3), d7 = addDays(t, -7);
         state = getInitialState();
         state.workingDate = t; cashDate = t; profitDate = t; profitMonth = t.slice(0, 7);
 
-        // Setup FIFO batches with varying purchase prices (Only physical refills/oils/stoves)
         const p1 = state.products.find(p => p.id === 'p1');
         p1.stock = 40; p1.batches = [{ id: 'b1', date: d7, qty: 15, unitCost: 1320 }, { id: 'b2', date: d1, qty: 25, unitCost: 1360 }];
         const p5 = state.products.find(p => p.id === 'p5');
@@ -2510,18 +2709,18 @@
             id: 'sale1', invoiceNo: 'MVE-10001', date: t, customerType: 'wholesale', customerId: 'wc1',
             customerName: 'আল-মদিনা হোটেল (রফিকুল)', customerPhone: '01711223344', customerAddress: 'জাফলং বাজার', remarks: 'আগামীকাল বাকি দিবে',
             items: [
-              { productId: 'p1', pnlCat: 'gas', mode: 'std', isPackage: false, name: '১২ কেজি জে.এম.আই / ফ্রেশ রিফিল', qty: 6, unit: 'টি', price: 1450, total: 8700, costTotal: 7920, profit: 780 },
-              { productId: 'p2', pnlCat: 'gas', mode: 'std', isPackage: true, linkedRefillId: 'p1', packageRateUsed: 1450, name: '১২ কেজি জে.এম.আই / ফ্রেশ প্যাকেজ', qty: 2, unit: 'টি', price: 3000, total: 6000, costTotal: 5540, profit: 460 },
-              { productId: 'p9', pnlCat: 'oil', mode: 'std', isPackage: false, name: 'ডিজেল', qty: 1, unit: 'ড্রাম', price: 22000, total: 22000, costTotal: 21000, profit: 1000 }
+              { productId: 'p1', pnlCat: 'gas', mode: 'std', name: '১২ কেজি জে.এম.আই / ফ্রেশ রিফিল', qty: 6, unit: 'টি', price: 1450, total: 8700, costTotal: 7920, profit: 780 },
+              { productId: 'p2', linkedRefillId: 'p1', pnlCat: 'gas', mode: 'pkg', name: '১২ কেজি জে.এম.আই / ফ্রেশ প্যাকেজ', qty: 1, unit: 'টি', price: 3000, total: 3000, costTotal: 2770, packageRateUsed: 1450, profit: 230 },
+              { productId: 'p9', pnlCat: 'oil', mode: 'std', name: 'ডিজেল', qty: 1, unit: 'ড্রাম', price: 22000, total: 22000, costTotal: 21000, profit: 1000 }
             ],
-            todayTotal: 36700, shabek: 4500, grandTotal: 41200, paid: 31000, remainingDue: 10200, totalCost: 34460, totalProfit: 2240
+            todayTotal: 33700, shabek: 4500, grandTotal: 38200, paid: 28000, remainingDue: 10200, totalCost: 31690, totalProfit: 2010
           },
           {
             id: 'sale2', invoiceNo: 'MVE-09988', date: d3, customerType: 'wholesale', customerId: 'wc1',
             customerName: 'আল-মদিনা হোটেল (রফিকুল)', customerPhone: '01711223344', customerAddress: 'জাফলং বাজার', remarks: '',
             items: [
-              { productId: 'p1', pnlCat: 'gas', mode: 'std', isPackage: false, name: '১২ কেজি জে.এম.আই / ফ্রেশ রিফিল', qty: 4, unit: 'টি', price: 1450, total: 5800, costTotal: 5280, profit: 520 },
-              { productId: 'p13', pnlCat: 'stove', mode: 'std', isPackage: false, name: 'ষ্টিল চুলা', qty: 1, unit: 'টি', price: 2200, total: 2200, costTotal: 1800, profit: 400 }
+              { productId: 'p1', pnlCat: 'gas', mode: 'std', name: '১২ কেজি জে.এম.আই / ফ্রেশ রিফিল', qty: 4, unit: 'টি', price: 1450, total: 5800, costTotal: 5280, profit: 520 },
+              { productId: 'p13', pnlCat: 'stove', mode: 'std', name: 'ষ্টিল চুলা', qty: 1, unit: 'টি', price: 2200, total: 2200, costTotal: 1800, profit: 400 }
             ],
             todayTotal: 8000, shabek: 4500, grandTotal: 12500, paid: 8000, remainingDue: 4500, totalCost: 7080, totalProfit: 920
           }
@@ -2535,19 +2734,20 @@
         state.dailyCash[d1] = { petrolLiters: 40, petrolRate: 127, petrolCostTotal: 4800, octaneLiters: 25, octaneRate: 132, octaneCostTotal: 3125, expectedCash: 8380, actualCash: 8230, diff: -150, closed: true };
         state.dailyCash[t] = { petrolLiters: 50, petrolRate: 127, petrolCostTotal: 6000, octaneLiters: 30, octaneRate: 132, octaneCostTotal: 3750 };
 
-        saveState(); showToast('ডেমো ডাটা সফলভাবে লোড হয়েছে!'); renderSidebar(); renderCurrentTab();
+        saveState(true); showToast('ডেমো ডাটা সফলভাবে লোড হয়েছে!'); renderSidebar(); renderCurrentTab();
       });
     }
 
     function confirmResetAll() {
       showConfirm('সব ডাটা মুছুন', 'সতর্কতা! সকল হিসাব মুছে যাবে। নিশ্চিত?', () => {
-        state = getInitialState(); cashDate = state.workingDate; saveState(); showToast('রিসেট সম্পন্ন!', 'info'); renderSidebar(); renderCurrentTab();
+        state = getInitialState(); cashDate = state.workingDate; saveState(true); showToast('রিসেট সম্পন্ন!', 'info'); renderSidebar(); renderCurrentTab();
       }, 'রিসেট করুন', 'bg-rose-600 hover:bg-rose-700');
     }
 
     window.addEventListener('DOMContentLoaded', () => {
       renderSidebar();
       renderCurrentTab();
+      initCloudSync();
     });
   </script>
 </body>
