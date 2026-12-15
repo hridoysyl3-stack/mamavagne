@@ -60,7 +60,7 @@
         </div>
         <div>
           <h3 id="password-modal-title" class="text-base font-bold text-slate-800">পাসওয়ার্ড দিন</h3>
-          <p class="text-[11px] text-slate-500">এডিট বা ডিলিট করতে অ্যাডমিন পাসওয়ার্ড প্রয়োজন</p>
+          <p id="password-modal-subtitle" class="text-[11px] text-slate-500">এডিট বা ডিলিট করতে অ্যাডমিন পাসওয়ার্ড প্রয়োজন</p>
         </div>
       </div>
       <form id="password-modal-form" class="space-y-3">
@@ -145,10 +145,10 @@
           <button onclick="exportBackup()" class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-emerald-600 text-xs font-medium text-slate-200 hover:text-white transition">
             <i data-lucide="download" class="w-3.5 h-3.5"></i> ব্যাকআপ
           </button>
-          <label class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-teal-600 text-xs font-medium text-slate-200 hover:text-white transition cursor-pointer">
+          <button type="button" onclick="triggerRestoreBackup()" class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-teal-600 text-xs font-medium text-slate-200 hover:text-white transition">
             <i data-lucide="upload" class="w-3.5 h-3.5"></i> রিস্টোর
-            <input type="file" accept=".json" onchange="importBackup(event)" class="hidden" />
-          </label>
+          </button>
+          <input id="restore-backup-input" type="file" accept=".json" onchange="importBackup(event)" class="hidden" />
         </div>
         <div class="grid grid-cols-2 gap-2">
           <button onclick="loadDemoData()" class="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-indigo-600 text-[11px] font-medium text-slate-300 hover:text-white transition">
@@ -208,6 +208,8 @@
     const STORAGE_KEY = 'mve_shop_data_v5_fifo';
     const LEGACY_KEYS = ['mve_shop_data_v6_cloud', 'mve_shop_data_v4', 'mve_shop_data_v3', 'mve_shop_data_v2', 'mve_shop_data_v1'];
     const ADMIN_PASSWORD = '01717020017';
+    const PROFIT_PASSWORD = '01989823605';
+    const BANK_NAMES = ['অগ্রণী ব্যাংক', 'এনআরবি ব্যাংক', 'আইএফআইসি ব্যাংক', 'ওয়ান ব্যাংক', 'DBL', 'অন্যান্য'];
 
     const DEFAULT_PRODUCTS = [
       // Gas (8 items: 4 refills + 4 linked packages)
@@ -221,8 +223,8 @@
       { id: 'p8',  name: '১৫ কেজি টোটাল প্যাকেজ',             pnlCat: 'gas',   type: 'package',  linkedRefillId: 'p7', isOil: false, unit: 'টি', packageRate: 1700, sellPrice: 3650 },
       // Oil (3 items)
       { id: 'p9',  name: 'ডিজেল',  pnlCat: 'oil', type: 'oil_drum', isOil: true, unit: 'ড্রাম', stock: 0, buyPrice: 21000, sellPrice: 22000, batches: [] },
-      { id: 'p10', name: 'পেট্রোল', pnlCat: 'oil', type: 'oil_dual', isOil: true, unit: 'লিটার', intactDrums: 0, looseLiters: 0, buyPrice: 24000, sellPrice: 127, drumSellPrice: 25000, batches: [], looseBatches: [] },
-      { id: 'p11', name: 'অকটেন',  pnlCat: 'oil', type: 'oil_dual', isOil: true, unit: 'লিটার', intactDrums: 0, looseLiters: 0, buyPrice: 25000, sellPrice: 132, drumSellPrice: 26000, batches: [], looseBatches: [] },
+      { id: 'p10', name: 'পেট্রোল', pnlCat: 'oil', type: 'oil_dual', isOil: true, unit: 'লিটার', intactDrums: 0, looseLiters: 0, buyPrice: 120, sellPrice: 127, drumSellPrice: 25000, batches: [], looseBatches: [], fuelInputHistory: [] },
+      { id: 'p11', name: 'অকটেন',  pnlCat: 'oil', type: 'oil_dual', isOil: true, unit: 'লিটার', intactDrums: 0, looseLiters: 0, buyPrice: 125, sellPrice: 132, drumSellPrice: 26000, batches: [], looseBatches: [], fuelInputHistory: [] },
       // Stove & Parts (5 items)
       { id: 'p12', name: 'পাইপ/রেগুলেটার', pnlCat: 'stove', type: 'std', isOil: false, unit: 'টি', stock: 0, buyPrice: 350,  sellPrice: 450,  batches: [] },
       { id: 'p13', name: 'ষ্টিল চুলা',     pnlCat: 'stove', type: 'std', isOil: false, unit: 'টি', stock: 0, buyPrice: 1800, sellPrice: 2200, batches: [] },
@@ -231,7 +233,7 @@
       { id: 'p16', name: 'চুলার পার্টস',   pnlCat: 'stove', type: 'std', isOil: false, unit: 'টি', stock: 0, buyPrice: 150,  sellPrice: 250,  batches: [] }
     ];
 
-    const GENERAL_EXPENSE_CATS = ['বাসার বাজার', 'চা/নাস্তা','অটো ভাড়া', 'দান', 'বিদ্যুৎ/পানি বিল', 'দোকান ভাড়া', 'DI গাড়ি ভাড়া', 'অন্যান্য'];
+    const GENERAL_EXPENSE_CATS = ['বাসার বাজার', 'চা-কফি/নাস্তা', 'ভিক্ষা/দান', 'বিদ্যুৎ বিল', 'দোকান ভাড়া', 'পরিবহন/লেবার', 'অন্যান্য'];
 
     const NAV_ITEMS = [
       { id: 'dashboard', label: 'ড্যাশবোর্ড',          icon: 'layout-dashboard' },
@@ -243,7 +245,8 @@
       { id: 'bankcomp',  label: 'ব্যাংক ও কোম্পানি',   icon: 'landmark' },
       { id: 'staff',     label: 'স্টাফ ম্যানেজমেন্ট',  icon: 'id-card' },
       { id: 'cash',      label: 'দৈনিক ক্যাশ মিলানো',  icon: 'scale' },
-      { id: 'profit',    label: 'লাভ-ক্ষতি',           icon: 'trending-up' }
+      { id: 'profit',    label: 'লাভ-ক্ষতি',           icon: 'trending-up' },
+      { id: 'edithistory', label: 'এডিট হিস্ট্রি',      icon: 'history' }
     ];
 
     // বাংলাদেশ সময় (Asia/Dhaka, UTC+6) অনুযায়ী সঠিক তারিখ
@@ -326,7 +329,8 @@
         bankTransactions: [],
         expenses: [],
         dailyCash: {},
-        closedMonths: {}
+        closedMonths: {},
+        editHistory: []
       };
     }
 
@@ -350,7 +354,8 @@
           isOil: def.isOil,
           unit: def.unit,
           batches: Array.isArray(found.batches) ? found.batches : [],
-          looseBatches: def.type === 'oil_dual' ? (Array.isArray(found.looseBatches) ? found.looseBatches : []) : undefined
+          looseBatches: def.type === 'oil_dual' ? (Array.isArray(found.looseBatches) ? found.looseBatches : []) : undefined,
+          fuelInputHistory: def.type === 'oil_dual' ? (Array.isArray(found.fuelInputHistory) ? found.fuelInputHistory : []) : undefined
         };
       });
     }
@@ -365,6 +370,7 @@
       merged.retailCustomers = (merged.retailCustomers || []).map(c => ({ ...c, specialNote: c.specialNote || c.note || '', history: Array.isArray(c.history) ? c.history : [] }));
       merged.dailyCash = merged.dailyCash || {};
       merged.closedMonths = merged.closedMonths || {};
+      merged.editHistory = Array.isArray(merged.editHistory) ? merged.editHistory : [];
       return merged;
     }
 
@@ -378,7 +384,8 @@
              (s.bankTransactions && s.bankTransactions.length > 0) ||
              (s.staff && s.staff.length > 0) ||
              (s.dailyCash && Object.keys(s.dailyCash).length > 0) ||
-             (s.closedMonths && Object.keys(s.closedMonths).length > 0);
+             (s.closedMonths && Object.keys(s.closedMonths).length > 0) ||
+             (s.editHistory && s.editHistory.length > 0);
     }
 
     function loadState() {
@@ -408,6 +415,29 @@
     let saleRetailSearch = '';
     let saleCart = [];
     let cashDate = state.workingDate;
+    let unlockedClosedCashDate = null;
+    let editHistoryFilter = 'all';
+    let editHistorySearch = '';
+
+    function getFuelFallbackUnitCost(p) {
+      if (!p) return 0;
+      const bp = Number(p.buyPrice || 0);
+      return bp > 1000 ? Number((bp / 200).toFixed(2)) : bp;
+    }
+
+    function logEditHistory(category, action, detail) {
+      if (!Array.isArray(state.editHistory)) state.editHistory = [];
+      state.editHistory.unshift({
+        id: uid('eh'),
+        createdAt: Date.now(),
+        date: sysTodayStr(),
+        time: formatBangladeshTime(),
+        workingDate: state.workingDate,
+        category: String(category || 'সাধারণ'),
+        action: String(action || 'এডিট'),
+        detail: String(detail || '')
+      });
+    }
     let showDayHistory = true;
     let wholesaleSearch = '';
     let retailSearch = '';
@@ -561,15 +591,17 @@
       inp.type = inp.type === 'password' ? 'text' : 'password';
     }
 
-    function requirePassword(actionTitle, onSuccess) {
+    function requirePassword(actionTitle, onSuccess, expectedPassword = ADMIN_PASSWORD, subtitle = 'এডিট বা ডিলিট করতে অ্যাডমিন পাসওয়ার্ড প্রয়োজন') {
       const modal = document.getElementById('password-modal');
       const titleEl = document.getElementById('password-modal-title');
+      const subEl = document.getElementById('password-modal-subtitle');
       const inp = document.getElementById('password-modal-input');
       const errEl = document.getElementById('password-modal-error');
       const form = document.getElementById('password-modal-form');
       const cancelBtn = document.getElementById('password-modal-cancel');
 
       titleEl.textContent = actionTitle || 'পাসওয়ার্ড দিন';
+      if (subEl) subEl.textContent = subtitle || 'এডিট বা ডিলিট করতে অ্যাডমিন পাসওয়ার্ড প্রয়োজন';
       inp.type = 'password';
       inp.value = '';
       errEl.classList.add('hidden');
@@ -589,7 +621,7 @@
       cancelBtn.onclick = close;
       form.onsubmit = (e) => {
         e.preventDefault();
-        if (inp.value.trim() === ADMIN_PASSWORD) {
+        if (inp.value.trim() === expectedPassword) {
           close();
           onSuccess();
         } else {
@@ -771,8 +803,20 @@
     }
 
     function navigate(tab) {
+      if (tab === 'profit' && currentTab !== 'profit') {
+        toggleSidebar(false);
+        requirePassword('লাভ-ক্ষতি রিপোর্ট দেখুন', () => {
+          performNavigate('profit');
+        }, PROFIT_PASSWORD, 'লাভ-ক্ষতি দেখার জন্য আলাদা পাসওয়ার্ড প্রয়োজন');
+        return;
+      }
+      performNavigate(tab);
+    }
+
+    function performNavigate(tab) {
       syncBangladeshDate(false);
       currentTab = tab;
+      unlockedClosedCashDate = null;
       if (tab === 'cash') cashDate = state.workingDate;
       toggleSidebar(false);
       renderSidebar();
@@ -787,17 +831,18 @@
       updateDateLabels();
       const c = document.getElementById('main-content');
       switch (currentTab) {
-        case 'dashboard': renderDashboard(c); break;
-        case 'sales':     renderSales(c); break;
-        case 'expenses':  renderExpenses(c); break;
-        case 'wholesale': renderWholesaleCustomers(c); break;
-        case 'retail':    renderRetailCustomers(c); break;
-        case 'inventory': renderInventory(c); break;
-        case 'bankcomp':  renderBankAndCompany(c); break;
-        case 'staff':     renderStaff(c); break;
-        case 'cash':      renderDailyCash(c); break;
-        case 'profit':    renderProfitReport(c); break;
-        default:          renderDashboard(c);
+        case 'dashboard':   renderDashboard(c); break;
+        case 'sales':       renderSales(c); break;
+        case 'expenses':    renderExpenses(c); break;
+        case 'wholesale':   renderWholesaleCustomers(c); break;
+        case 'retail':      renderRetailCustomers(c); break;
+        case 'inventory':   renderInventory(c); break;
+        case 'bankcomp':    renderBankAndCompany(c); break;
+        case 'staff':       renderStaff(c); break;
+        case 'cash':        renderDailyCash(c); break;
+        case 'profit':      renderProfitReport(c); break;
+        case 'edithistory': renderEditHistory(c); break;
+        default:            renderDashboard(c);
       }
       refreshIcons();
     }
@@ -809,9 +854,9 @@
       const today = state.workingDate;
       const rec = getDayReconciliationData(today);
       const todaySalesTotal = rec.memoSalesTotal + rec.petrolTotal + rec.octaneTotal;
-      const totalDue = getTotalWholesaleDue() + getTotalRetailDue();
       const petrol = state.products.find(p => p.id === 'p10');
       const octane = state.products.find(p => p.id === 'p11');
+      const diesel = state.products.find(p => p.id === 'p9');
 
       container.innerHTML = `
         <!-- Row 1: Large Bengali Date & Day Card + Live BD Time -->
@@ -826,34 +871,45 @@
           </div>
         </div>
 
-        <!-- Row 2: Petrol & Octane Stock Cards -->
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-          <div class="bg-[#fffbeb] border-2 border-[#fde68a] rounded-3xl px-5 py-5 flex items-center justify-between gap-3 shadow-xs">
+        <!-- Row 2: Petrol, Octane (Manual Loose Liters + Short History) & Diesel Stock Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+          <div class="bg-[#fffbeb] border-2 border-[#fde68a] rounded-3xl px-5 py-4 flex flex-col justify-between gap-3 shadow-xs">
             <div>
-              <h4 class="font-extrabold text-xl text-[#78350f]">পেট্রোল স্টক</h4>
-              <p class="text-base sm:text-lg font-bold text-[#92400e] mt-1.5">
-                ইনট্যাক্ট: <span class="text-lg sm:text-xl font-extrabold text-[#78350f]">${fmtNum(petrol.intactDrums)} ড্রাম</span>
-                <span class="mx-1.5 text-amber-400">|</span>
-                খুচরা মজুদ: <span class="text-lg sm:text-xl font-extrabold text-[#78350f]">${fmtNum(petrol.looseLiters)} লিটার</span>
-              </p>
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="font-extrabold text-lg text-[#78350f]">পেট্রোল (খুচরা)</h4>
+              </div>
+              <p class="text-2xl font-extrabold text-[#78350f] mt-1.5">${fmtNum(petrol.looseLiters)} <span class="text-sm font-bold text-[#92400e]">লিটার মজুদ</span></p>
             </div>
-            <button onclick="openBreakDrumModal('p10')" class="px-5 py-2.5 rounded-full bg-[#f59e0b] hover:bg-amber-600 text-white text-sm font-bold shadow-sm transition shrink-0">
-              ড্রাম ভাঙুন
-            </button>
+            <div class="flex items-center gap-2 pt-1">
+              <button onclick="openFuelManualAddModal('p10')" class="flex-1 px-3 py-2 rounded-xl bg-[#f59e0b] hover:bg-amber-600 text-white text-xs font-bold shadow-xs transition">+ লিটার ইনপুট</button>
+              <button onclick="openFuelInputHistoryModal('p10')" class="px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold transition">হিস্ট্রি</button>
+            </div>
           </div>
 
-          <div class="bg-[#eef2ff] border-2 border-[#c7d2fe] rounded-3xl px-5 py-5 flex items-center justify-between gap-3 shadow-xs">
+          <div class="bg-[#eef2ff] border-2 border-[#c7d2fe] rounded-3xl px-5 py-4 flex flex-col justify-between gap-3 shadow-xs">
             <div>
-              <h4 class="font-extrabold text-xl text-[#312e81]">অকটেন স্টক</h4>
-              <p class="text-base sm:text-lg font-bold text-[#3730a3] mt-1.5">
-                ইনট্যাক্ট: <span class="text-lg sm:text-xl font-extrabold text-[#312e81]">${fmtNum(octane.intactDrums)} ড্রাম</span>
-                <span class="mx-1.5 text-indigo-300">|</span>
-                খুচরা মজুদ: <span class="text-lg sm:text-xl font-extrabold text-[#312e81]">${fmtNum(octane.looseLiters)} লিটার</span>
-              </p>
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="font-extrabold text-lg text-[#312e81]">অকটেন (খুচরা)</h4>
+              </div>
+              <p class="text-2xl font-extrabold text-[#312e81] mt-1.5">${fmtNum(octane.looseLiters)} <span class="text-sm font-bold text-[#3730a3]">লিটার মজুদ</span></p>
             </div>
-            <button onclick="openBreakDrumModal('p11')" class="px-5 py-2.5 rounded-full bg-[#4f46e5] hover:bg-indigo-700 text-white text-sm font-bold shadow-sm transition shrink-0">
-              ড্রাম ভাঙুন
-            </button>
+            <div class="flex items-center gap-2 pt-1">
+              <button onclick="openFuelManualAddModal('p11')" class="flex-1 px-3 py-2 rounded-xl bg-[#4f46e5] hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition">+ লিটার ইনপুট</button>
+              <button onclick="openFuelInputHistoryModal('p11')" class="px-3 py-2 rounded-xl bg-indigo-100 hover:bg-indigo-200 text-indigo-900 text-xs font-bold transition">হিস্ট্রি</button>
+            </div>
+          </div>
+
+          <div class="bg-[#ecfdf5] border-2 border-[#a7f3d0] rounded-3xl px-5 py-4 flex flex-col justify-between gap-3 shadow-xs">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="font-extrabold text-lg text-[#064e3b]">ডিজেল স্টক</h4>
+                <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">বিক্রয়: ${fmtTaka(diesel ? diesel.sellPrice : 0)}/ড্রাম</span>
+              </div>
+              <p class="text-2xl font-extrabold text-[#064e3b] mt-1.5">${fmtNum(diesel ? diesel.stock : 0)} <span class="text-sm font-bold text-[#047857]">ড্রাম মজুদ</span></p>
+            </div>
+            <div class="flex items-center gap-2 pt-1">
+              <button onclick="openProductDetailModal('p9')" class="flex-1 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition">স্টক ও বিস্তারিত</button>
+            </div>
           </div>
         </div>
 
@@ -890,11 +946,10 @@
           </button>
         </div>
 
-        <!-- Row 4: 3 Summary Cards -->
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <!-- Row 4: 2 Summary Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           ${kpiCard('আজকের বিক্রি', fmtTaka(todaySalesTotal), 'মেমো বিক্রি + খুচরা তেল', 'shopping-bag', 'emerald')}
           ${kpiCard('আজকের খরচ', fmtTaka(rec.line5Expenses), 'সাধারণ খরচ, ব্যাংক, কোম্পানি, স্টাফ', 'wallet', 'rose')}
-          ${kpiCard('মোট বাকি', fmtTaka(totalDue), `পাইকারি ${fmtTaka(getTotalWholesaleDue())} | খুচরা ${fmtTaka(getTotalRetailDue())}`, 'clock', 'amber')}
         </div>
       `;
     }
@@ -936,7 +991,6 @@
       state.products.forEach(p => {
         if (saleCustomerType === 'retail' && p.isOil) return;
         if (p.type === 'oil_dual') {
-          productOptions.push({ key: p.id + '|drum',  label: `${p.name} (পূর্ণ ড্রাম) — ইনট্যাক্ট: ${fmtNum(p.intactDrums)} ড্রাম` });
           productOptions.push({ key: p.id + '|liter', label: `${p.name} (খুচরা লিটার) — মজুদ: ${fmtNum(p.looseLiters)} লি.` });
         } else if (p.type === 'package') {
           const ref = state.products.find(x => x.id === p.linkedRefillId);
@@ -1231,7 +1285,7 @@
             fifoRes = consumeFIFO(p.batches, item.qty, p.buyPrice);
             p.intactDrums = Number(Math.max(0, p.intactDrums - item.qty).toFixed(2));
           } else if (item.mode === 'liter') {
-            fifoRes = consumeFIFO(p.looseBatches, item.qty, p.buyPrice / 200);
+            fifoRes = consumeFIFO(p.looseBatches, item.qty, getFuelFallbackUnitCost(p));
             p.looseLiters = Number(Math.max(0, p.looseLiters - item.qty).toFixed(2));
           } else if (item.mode === 'package') {
             const ref = state.products.find(x => x.id === p.linkedRefillId);
@@ -1394,6 +1448,7 @@
       const s = state.sales.find(x => x.id === saleId);
       if (!s) return;
       const fd = new FormData(e.target);
+      const oldSummary = `তারিখ: ${s.date}, বিল: ${fmtTaka(s.todayTotal)}, জমা: ${fmtTaka(s.paid)}`;
       const newDate = fd.get('date') || s.date;
       const newPaid = parseFloat(fd.get('paid')) || 0;
       const newRemarks = (fd.get('remarks') || '').trim();
@@ -1437,7 +1492,7 @@
             fifoRes = consumeFIFO(p.batches, item.qty, p.buyPrice);
             p.intactDrums = Number(Math.max(0, p.intactDrums - item.qty).toFixed(2));
           } else if (item.mode === 'liter') {
-            fifoRes = consumeFIFO(p.looseBatches, item.qty, p.buyPrice / 200);
+            fifoRes = consumeFIFO(p.looseBatches, item.qty, getFuelFallbackUnitCost(p));
             p.looseLiters = Number(Math.max(0, p.looseLiters - item.qty).toFixed(2));
           } else if (item.mode === 'package') {
             const ref = state.products.find(x => x.id === (linkedRefillId || p.linkedRefillId));
@@ -1504,6 +1559,7 @@
         });
       }
 
+      logEditHistory('বিক্রয় / মেমো', `মেমো এডিট (${s.invoiceNo})`, `${s.customerName} | আগে: ${oldSummary} → পরে: তারিখ: ${newDate}, বিল: ${fmtTaka(todayTotal)}, জমা: ${fmtTaka(newPaid)}`);
       saveState();
       closeModal();
       showToast('বিক্রয় ও মেমো সফলভাবে আপডেট হয়েছে!');
@@ -1538,6 +1594,7 @@
           });
           state.retailCustomers.forEach(rc => { rc.history = (rc.history || []).filter(h => h.saleId !== id); });
           state.sales.splice(idx, 1);
+          logEditHistory('বিক্রয় / মেমো', `মেমো ডিলিট (${s.invoiceNo})`, `${s.customerName} | তারিখ: ${s.date}, বিল: ${fmtTaka(s.todayTotal)}, জমা: ${fmtTaka(s.paid)}`);
           saveState(); showToast('বিক্রয় মুছে ফেলা হয়েছে', 'info'); renderCurrentTab();
         }, 'মুছে ফেলুন', 'bg-rose-600 hover:bg-rose-700');
       });
@@ -1674,7 +1731,9 @@
     }
     function deleteExpense(expId) {
       requirePassword('খরচ মুছে ফেলুন', () => {
+        const exp = state.expenses.find(x => x.id === expId);
         state.expenses = state.expenses.filter(x => x.id !== expId);
+        if (exp) logEditHistory('খরচ', 'খরচ ডিলিট', `${exp.date} | ${exp.category} (${exp.note || 'নোট নেই'}) — ${fmtTaka(exp.amount)}`);
         saveState(); showToast('খরচ মুছে ফেলা হয়েছে', 'info'); renderCurrentTab();
       });
     }
@@ -1762,13 +1821,17 @@
     }
     function saveEditWholesale(e, id) {
       e.preventDefault(); const fd = new FormData(e.target); const c = state.wholesaleCustomers.find(x => x.id === id); if (!c) return;
+      const oldTxt = `${c.name}, সাবেক: ${fmtTaka(c.openingDue)}`;
       c.name = fd.get('name').trim(); c.phone = fd.get('phone').trim(); c.address = fd.get('address').trim(); c.openingDue = parseFloat(fd.get('openingDue')) || 0; c.specialNote = fd.get('specialNote').trim();
+      logEditHistory('পাইকারি কাস্টমার', 'কাস্টমার এডিট', `আগে: ${oldTxt} → পরে: ${c.name}, সাবেক: ${fmtTaka(c.openingDue)}`);
       saveState(); closeModal(); showToast('তথ্য আপডেট হয়েছে!'); renderCurrentTab();
     }
     function deleteWholesaleCustomer(id) {
       const c = state.wholesaleCustomers.find(x => x.id === id); if (!c) return;
       showConfirm('পাইকারি কাস্টমার ডিলিট', `আপনি কি <b>${esc(c.name)}</b>-কে তালিকা থেকে মুছে ফেলতে চান?`, () => {
+        const due = getWholesaleDue(id);
         state.wholesaleCustomers = state.wholesaleCustomers.filter(x => x.id !== id);
+        logEditHistory('পাইকারি কাস্টমার', 'কাস্টমার ডিলিট', `${c.name} (বাকি ছিল: ${fmtTaka(due)})`);
         saveState(); closeModal(); showToast('কাস্টমার ডিলিট করা হয়েছে', 'info'); renderCurrentTab();
       }, 'ডিলিট করুন', 'bg-rose-600 hover:bg-rose-700');
     }
@@ -1786,7 +1849,12 @@
       e.preventDefault();
       const c = type === 'wholesale' ? state.wholesaleCustomers.find(x => x.id === id) : state.retailCustomers.find(x => x.id === id);
       if (!c) return;
-      c.specialNote = new FormData(e.target).get('specialNote').trim();
+      const oldNote = (c.specialNote || '').trim();
+      const newNote = (new FormData(e.target).get('specialNote') || '').trim();
+      c.specialNote = newNote;
+      if (oldNote !== newNote) {
+        logEditHistory(type === 'wholesale' ? 'পাইকারি কাস্টমার' : 'খুচরা কাস্টমার', 'বিশেষ নোট এডিট', `${c.name} | আগে: "${oldNote || 'খালি'}" → পরে: "${newNote || 'খালি'}"`);
+      }
       saveState(); closeModal(); showToast('নোট সেভ হয়েছে!'); renderCurrentTab();
     }
     function openWholesalePayModal(cid) {
@@ -1823,12 +1891,18 @@
     function saveEditWholesalePayment(e, payId, cid) {
       e.preventDefault(); const fd = new FormData(e.target);
       const p = state.wholesalePayments.find(x => x.id === payId); if (!p) return;
+      const c = state.wholesaleCustomers.find(x => x.id === cid);
+      const oldTxt = `${p.date}, ${fmtTaka(p.amount)} (${p.note})`;
       p.date = fd.get('date'); p.amount = parseFloat(fd.get('amount')) || 0; p.note = fd.get('note').trim() || 'সাবেক জমা';
+      logEditHistory('পাইকারি জমা', 'জমা এডিট', `${c ? c.name : ''} | আগে: ${oldTxt} → পরে: ${p.date}, ${fmtTaka(p.amount)} (${p.note})`);
       saveState(); showToast('জমা আপডেট হয়েছে!'); renderCurrentTab(); openWholesaleLedgerModal(cid);
     }
     function deleteWholesalePayment(payId, cid) {
       requirePassword('জমা এন্ট্রি মুছুন', () => {
+        const p = state.wholesalePayments.find(x => x.id === payId);
+        const c = state.wholesaleCustomers.find(x => x.id === cid);
         state.wholesalePayments = state.wholesalePayments.filter(x => x.id !== payId);
+        if (p) logEditHistory('পাইকারি জমা', 'জমা ডিলিট', `${c ? c.name : ''} | ${p.date}, ${fmtTaka(p.amount)} (${p.note})`);
         saveState(); showToast('জমা এন্ট্রি মুছে ফেলা হয়েছে', 'info'); renderCurrentTab(); openWholesaleLedgerModal(cid);
       });
     }
@@ -2037,7 +2111,9 @@
     }
     function saveEditRetail(e, id) {
       e.preventDefault(); const fd = new FormData(e.target); const rc = state.retailCustomers.find(x => x.id === id); if (!rc) return;
+      const oldTxt = `${rc.name}, সাবেক: ${fmtTaka(rc.openingDue || 0)}`;
       rc.name = fd.get('name').trim(); rc.phone = fd.get('phone').trim(); rc.address = fd.get('address').trim(); rc.openingDue = parseFloat(fd.get('openingDue')) || 0; rc.specialNote = fd.get('specialNote').trim();
+      logEditHistory('খুচরা কাস্টমার', 'কাস্টমার এডিট', `আগে: ${oldTxt} → পরে: ${rc.name}, সাবেক: ${fmtTaka(rc.openingDue)}`);
       saveState(); closeModal(); showToast('আপডেট হয়েছে!'); renderCurrentTab();
     }
     function openRetailAddDueModal(id) {
@@ -2073,7 +2149,7 @@
       e.preventDefault(); const fd = new FormData(e.target);
       const rc = state.retailCustomers.find(x => x.id === rcId); if (!rc) return;
       const h = (rc.history || []).find(x => x.id === histId); if (!h) return;
-      const oldAmt = h.amount, oldDate = h.date;
+      const oldAmt = h.amount, oldDate = h.date, oldType = h.type;
       h.date = fd.get('date'); h.type = fd.get('type'); h.amount = parseFloat(fd.get('amount')) || 0; h.note = fd.get('note').trim() || (h.type === 'due' ? 'বাকি' : 'জমা');
       if (h.payId) {
         const rp = state.retailPayments.find(p => p.id === h.payId);
@@ -2082,6 +2158,7 @@
         const rp = state.retailPayments.find(p => p.retailId === rcId && p.date === oldDate && Number(p.amount) === Number(oldAmt));
         if (rp) { rp.date = h.date; rp.amount = h.amount; rp.note = h.note; }
       }
+      logEditHistory('খুচরা লেনদেন', 'লেনদেন এডিট', `${rc.name} | আগে: ${oldDate} (${oldType==='due'?'বাকি':'জমা'}) ${fmtTaka(oldAmt)} → পরে: ${h.date} (${h.type==='due'?'বাকি':'জমা'}) ${fmtTaka(h.amount)}`);
       saveState(); showToast('লেনদেন আপডেট হয়েছে!'); renderCurrentTab(); openRetailHistoryModal(rcId);
     }
     function deleteRetailHistoryItem(rcId, histId) {
@@ -2091,6 +2168,7 @@
       requirePassword('খুচরা লেনদেন মুছুন', () => {
         rc.history = (rc.history || []).filter(x => x.id !== histId);
         if (h.payId) state.retailPayments = state.retailPayments.filter(p => p.id !== h.payId);
+        logEditHistory('খুচরা লেনদেন', 'লেনদেন ডিলিট', `${rc.name} | ${h.date} (${h.type==='due'?'বাকি':'জমা'}) ${fmtTaka(h.amount)} — ${h.note}`);
         saveState(); showToast('লেনদেন মুছে ফেলা হয়েছে', 'info'); renderCurrentTab(); openRetailHistoryModal(rcId);
       });
     }
@@ -2211,7 +2289,9 @@
     }
     function deleteRetailProfile(id, alreadyVerified = false) {
       const doDelete = () => {
+        const rc = state.retailCustomers.find(x => x.id === id);
         state.retailCustomers = state.retailCustomers.filter(x => x.id !== id);
+        if (rc) logEditHistory('খুচরা কাস্টমার', 'প্রোফাইল ডিলিট', `${rc.name} (বাকি ছিল: ${fmtTaka(getRetailDue(rc))})`);
         saveState(); closeModal(); showToast('খুচরা প্রোফাইল ডিলিট করা হয়েছে!', 'info'); renderCurrentTab();
       };
       if (alreadyVerified) doDelete();
@@ -2301,18 +2381,19 @@
     function renderInventory(container) {
       const catBadge = (c) => c === 'gas' ? 'bg-emerald-100 text-emerald-700' : c === 'oil' ? 'bg-amber-100 text-amber-800' : 'bg-indigo-100 text-indigo-700';
       const catLabel = (c) => c === 'gas' ? 'গ্যাস' : c === 'oil' ? 'তেল' : 'চুলা ও পার্টস';
-      const purchasableProducts = state.products.filter(p => p.type !== 'package');
+      const stockProducts = state.products.filter(p => p.type !== 'oil_dual');
+      const purchasableProducts = state.products.filter(p => p.type !== 'package' && p.type !== 'oil_dual');
 
       container.innerHTML = `
         <div class="flex gap-2 mb-5">
-          <button onclick="inventorySubTab='stock'; renderCurrentTab()" class="px-4 py-2 rounded-xl text-sm font-bold ${inventorySubTab==='stock'?'bg-emerald-600 text-white':'bg-white border text-slate-700'}">📦 বর্তমান স্টক (${state.products.length} টি)</button>
+          <button onclick="inventorySubTab='stock'; renderCurrentTab()" class="px-4 py-2 rounded-xl text-sm font-bold ${inventorySubTab==='stock'?'bg-emerald-600 text-white':'bg-white border text-slate-700'}">📦 বর্তমান স্টক (${stockProducts.length} টি)</button>
           <button onclick="inventorySubTab='purchase'; renderCurrentTab()" class="px-4 py-2 rounded-xl text-sm font-bold ${inventorySubTab==='purchase'?'bg-emerald-600 text-white':'bg-white border text-slate-700'}">➕ নতুন মাল ক্রয় (FIFO)</button>
         </div>
 
         ${inventorySubTab === 'stock' ? `
-          <p class="text-xs text-slate-500 mb-4">💡 যেকোনো পণ্যের বক্সে ক্লিক করলে <b>বর্তমান স্টক</b>, <b>ডিফল্ট বিক্রয়মূল্য</b>, <b>গত ৩০ দিনের বিক্রয় হিসাব (কাস্টমারসহ)</b> এবং <b>FIFO ব্যাচ এডিট</b> দেখাবে।</p>
+          <p class="text-xs text-slate-500 mb-4">💡 যেকোনো পণ্যের বক্সে ক্লিক করলে <b>বর্তমান স্টক</b>, <b>ডিফল্ট বিক্রয়মূল্য</b>, <b>গত ৩০ দিনের বিক্রয় হিসাব (কাস্টমারসহ)</b> এবং <b>FIFO ব্যাচ এডিট</b> দেখাবে। (পেট্রোল ও অকটেনের হিসাব ড্যাশবোর্ড থেকে পরিচালনা করুন)</p>
           <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-            ${state.products.map(p => `
+            ${stockProducts.map(p => `
               <div onclick="openProductDetailModal('${p.id}')" class="bg-white rounded-2xl border border-slate-200 hover:border-emerald-500 hover:shadow-md p-4 cursor-pointer transition flex flex-col justify-between">
                 <div>
                   <div class="flex items-center justify-between gap-2 mb-2">
@@ -2508,9 +2589,11 @@
       requirePassword('পণ্যের মূল্য আপডেট করুন', () => {
         const p = state.products.find(x => x.id === id);
         if (!p) return;
+        const oldSell = p.sellPrice, oldPkg = p.packageRate || 0;
         if (p.type === 'package') p.packageRate = parseFloat(pkgRate) || 0;
         p.sellPrice = parseFloat(sellP) || 0;
         if (p.type === 'oil_dual' && drumSellP) p.drumSellPrice = parseFloat(drumSellP) || 0;
+        logEditHistory('পণ্য / মূল্য', 'পণ্যের মূল্য এডিট', `${p.name} | বিক্রয়মূল্য: ${fmtTaka(oldSell)} → ${fmtTaka(p.sellPrice)}${p.type==='package' ? `, প্যাকেজ রেট: ${fmtTaka(oldPkg)} → ${fmtTaka(p.packageRate)}` : ''}`);
         saveState(); closeModal(); showToast('মূল্য আপডেট হয়েছে!'); renderCurrentTab();
       });
     }
@@ -2575,6 +2658,7 @@
       const purch = purchaseId ? state.purchases.find(x => x.id === purchaseId) : null;
       const existingBatch = prod ? (prod.batches || []).find(b => (batchId && b.id === batchId) || (purchaseId && b.purchaseId === purchaseId)) : null;
 
+      const oldPrice = purch ? Number(purch.unitPrice) : (existingBatch ? Number(existingBatch.unitCost) : (prod ? Number(prod.buyPrice) : 0));
       const oldQty = purch ? Number(purch.qty) : (existingBatch ? Number(existingBatch.originalQty || existingBatch.qty) : newQty);
       const remainingInBatch = existingBatch ? Number(existingBatch.qty || 0) : 0;
       const usedQty = Math.max(0, Number((oldQty - remainingInBatch).toFixed(4)));
@@ -2684,39 +2768,266 @@
         });
       });
 
+      logEditHistory('মাল ক্রয় ও স্টক', 'ক্রয় পরিমাণ ও দর এডিট', `${prod ? prod.name : 'পণ্য'} | পরিমাণ: ${fmtNum(oldQty)} → ${fmtNum(newQty)}, দর: ${fmtTaka(oldPrice)} → ${fmtTaka(newPrice)}`);
       saveState();
       closeModal();
       showToast('ক্রয় পরিমাণ, ক্রয়মূল্য ও সব হিসাব সফলভাবে আপডেট হয়েছে!');
       renderCurrentTab();
     }
 
-    function openBreakDrumModal(pid) {
+    function openFuelManualAddModal(pid) {
       const p = state.products.find(x => x.id === pid); if (!p) return;
-      openModal(`${p.name} — ড্রাম ভাঙুন`, `
-        <form onsubmit="submitBreakDrum(event,'${pid}')" class="space-y-3">
-          <p class="text-xs text-slate-600">বর্তমান ইনট্যাক্ট ড্রাম: <b>${fmtNum(p.intactDrums)} ড্রাম</b> (১ ড্রাম = ২০০ লিটার)</p>
-          <div>
-            <label class="text-xs font-medium">কত লিটার ভাঙবেন? (যেমন: ২০০, ১৫০ বা ১০০)</label>
-            <input type="number" name="liters" value="200" min="1" required class="w-full px-3 py-2 rounded-xl border text-sm font-bold mt-1" />
+      const defaultCost = getFuelFallbackUnitCost(p);
+      openModal(`${p.name} — খুচরা বিক্রির জন্য লিটার ইনপুট`, `
+        <form onsubmit="submitFuelManualAdd(event,'${pid}')" class="space-y-3">
+          <div class="p-3 rounded-xl bg-slate-50 border text-xs text-slate-600 flex justify-between items-center">
+            <span>বর্তমান খুচরা মজুদ:</span>
+            <b class="text-sm text-slate-900">${fmtNum(p.looseLiters)} লিটার</b>
           </div>
-          <button type="submit" class="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm">খুচরা মজুদে যোগ করুন</button>
+          <div>
+            <label class="text-xs font-semibold text-slate-600">তারিখ</label>
+            <input type="date" name="date" value="${state.workingDate}" required class="w-full px-3 py-2 rounded-xl border text-sm mt-1" />
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="text-xs font-semibold text-slate-600">কত লিটার বের করলেন? *</label>
+              <input type="number" step="0.01" min="0.1" name="liters" placeholder="যেমন: ২০১ বা ১৯৮" required class="w-full px-3 py-2 rounded-xl border text-sm font-bold text-emerald-700 mt-1" />
+            </div>
+            <div>
+              <label class="text-xs font-semibold text-slate-600">প্রতি লিটার কেনা দাম (৳) *</label>
+              <input type="number" step="0.01" min="0" name="unitCost" value="${defaultCost}" required class="w-full px-3 py-2 rounded-xl border text-sm font-bold text-indigo-700 mt-1" />
+            </div>
+          </div>
+          <div>
+            <label class="text-xs font-semibold text-slate-600">নোট (ঐচ্ছিক)</label>
+            <input type="text" name="note" placeholder="যেমন: নতুন ড্রাম থেকে বের করা হয়েছে" class="w-full px-3 py-2 rounded-xl border text-sm mt-1" />
+          </div>
+          <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm">খুচরা মজুদে যোগ করুন</button>
         </form>
-      `, 'max-w-sm');
+      `, 'max-w-md');
     }
 
-    function submitBreakDrum(e, pid) {
-      e.preventDefault(); const liters = parseFloat(new FormData(e.target).get('liters')) || 0;
-      const p = state.products.find(x => x.id === pid); const drums = Number((liters / 200).toFixed(4));
-      if (!p || p.intactDrums < drums) { showToast('পর্যাপ্ত ইনট্যাক্ট ড্রাম নেই!', 'error'); return; }
+    function submitFuelManualAdd(e, pid) {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const date = fd.get('date') || state.workingDate;
+      const liters = parseFloat(fd.get('liters')) || 0;
+      const unitCost = parseFloat(fd.get('unitCost'));
+      const note = (fd.get('note') || '').trim();
+      const p = state.products.find(x => x.id === pid);
+      if (!p || liters <= 0 || isNaN(unitCost) || unitCost < 0) {
+        showToast('সঠিক লিটার ও প্রতি লিটার কেনা দাম দিন!', 'warning');
+        return;
+      }
+      if (!Array.isArray(p.looseBatches)) p.looseBatches = [];
+      if (!Array.isArray(p.fuelInputHistory)) p.fuelInputHistory = [];
 
-      const fifo = consumeFIFO(p.batches, drums, p.buyPrice);
-      const perLiterCost = Number((fifo.costTotal / liters).toFixed(4));
-      const srcId = fifo.consumed.length > 0 ? fifo.consumed[0].id : '';
-      p.looseBatches.push({ id: uid('lb'), sourceBatchId: srcId, date: state.workingDate, qty: liters, unitCost: perLiterCost });
+      const lbId = uid('lb');
+      p.looseBatches.push({ id: lbId, date, qty: liters, unitCost: Number(unitCost.toFixed(4)) });
+      p.looseLiters = Number(((p.looseLiters || 0) + liters).toFixed(2));
+      p.buyPrice = Number(unitCost.toFixed(2));
+      p.fuelInputHistory.unshift({
+        id: uid('fh'),
+        looseBatchId: lbId,
+        date,
+        createdAt: Date.now(),
+        liters: Number(liters.toFixed(2)),
+        unitCost: Number(unitCost.toFixed(2)),
+        totalCost: Number((liters * unitCost).toFixed(2)),
+        note
+      });
 
-      p.intactDrums = Number((p.intactDrums - drums).toFixed(2));
-      p.looseLiters = Number((p.looseLiters + liters).toFixed(2));
-      saveState(); closeModal(); showToast(`${p.name} ${liters} লিটার খুচরা মজুদে যুক্ত হয়েছে!`); renderCurrentTab();
+      saveState();
+      closeModal();
+      showToast(`${p.name} ${fmtNum(liters)} লিটার (${fmtTaka(unitCost)}/লি.) খুচরা মজুদে যুক্ত হয়েছে!`);
+      renderCurrentTab();
+    }
+
+    function openFuelInputHistoryModal(pid) {
+      const p = state.products.find(x => x.id === pid); if (!p) return;
+      const list = Array.isArray(p.fuelInputHistory) ? p.fuelInputHistory : [];
+      const totalLiters = list.reduce((a, b) => a + Number(b.liters || 0), 0);
+      openModal(`${p.name} — লিটার ইনপুট শর্ট হিস্ট্রি`, `
+        <div class="space-y-3">
+          <div class="p-3 rounded-xl bg-slate-50 border flex flex-wrap justify-between items-center gap-2 text-xs sm:text-sm">
+            <span>বর্তমান খুচরা মজুদ: <b class="text-emerald-700">${fmtNum(p.looseLiters)} লিটার</b></span>
+            <span>মোট ইনপুট: <b>${fmtNum(totalLiters)} লি.</b></span>
+          </div>
+          <div class="overflow-x-auto max-h-80 overflow-y-auto border rounded-xl">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-100 sticky top-0">
+                <tr>
+                  <th class="p-2.5">তারিখ</th>
+                  <th class="p-2.5 text-center">পরিমাণ (লিটার)</th>
+                  <th class="p-2.5 text-right">প্রতি লিটার কেনা দাম</th>
+                  <th class="p-2.5 text-right">মোট দাম</th>
+                  <th class="p-2.5">নোট</th>
+                  <th class="p-2.5 text-center">এডিট</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y">
+                ${list.length === 0 ? `<tr><td colspan="6" class="text-center py-6 text-slate-400">এখনো কোনো লিটার ইনপুট দেওয়া হয়নি</td></tr>` :
+                  list.map(h => `
+                    <tr class="hover:bg-slate-50">
+                      <td class="p-2.5 text-slate-600 whitespace-nowrap">${h.date}</td>
+                      <td class="p-2.5 text-center font-bold text-emerald-700">${fmtNum(h.liters)} লি.</td>
+                      <td class="p-2.5 text-right font-semibold text-indigo-700">${fmtTaka(h.unitCost)}</td>
+                      <td class="p-2.5 text-right font-bold text-slate-800">${fmtTaka(h.totalCost)}</td>
+                      <td class="p-2.5 text-slate-500">${esc(h.note || '-')}</td>
+                      <td class="p-2.5 text-center whitespace-nowrap">
+                        <button type="button" onclick="openEditFuelInputModal('${pid}','${h.id}')" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold">এডিট</button>
+                      </td>
+                    </tr>
+                  `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `, 'max-w-3xl');
+    }
+
+    function openEditFuelInputModal(pid, histId) {
+      const p = state.products.find(x => x.id === pid); if (!p) return;
+      const h = (p.fuelInputHistory || []).find(x => x.id === histId); if (!h) return;
+      requirePassword(`${p.name} ইনপুট এডিট করুন`, () => {
+        openModal(`${p.name} — লিটার ও কেনা দাম এডিট`, `
+          <form onsubmit="saveEditFuelInput(event,'${pid}','${histId}')" class="space-y-3">
+            <div>
+              <label class="text-xs font-semibold text-slate-600">তারিখ</label>
+              <input type="date" name="date" value="${h.date}" required class="w-full px-3 py-2 rounded-xl border text-sm mt-1" />
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="text-xs font-semibold text-slate-600">পরিমাণ (লিটার) *</label>
+                <input type="number" step="0.01" min="0.01" name="liters" value="${h.liters}" required class="w-full px-3 py-2 rounded-xl border text-sm font-bold text-emerald-700 mt-1" />
+              </div>
+              <div>
+                <label class="text-xs font-semibold text-slate-600">প্রতি লিটার কেনা দাম (৳) *</label>
+                <input type="number" step="0.01" min="0" name="unitCost" value="${h.unitCost}" required class="w-full px-3 py-2 rounded-xl border text-sm font-bold text-indigo-700 mt-1" />
+              </div>
+            </div>
+            <div>
+              <label class="text-xs font-semibold text-slate-600">নোট (ঐচ্ছিক)</label>
+              <input type="text" name="note" value="${esc(h.note || '')}" placeholder="নোট" class="w-full px-3 py-2 rounded-xl border text-sm mt-1" />
+            </div>
+            <div class="flex gap-2 pt-1">
+              <button type="button" onclick="openFuelInputHistoryModal('${pid}')" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm">ফিরে যান</button>
+              <button type="submit" class="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm">আপডেট সেভ করুন</button>
+            </div>
+          </form>
+        `, 'max-w-md');
+      });
+    }
+
+    function saveEditFuelInput(e, pid, histId) {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const p = state.products.find(x => x.id === pid); if (!p) return;
+      const h = (p.fuelInputHistory || []).find(x => x.id === histId); if (!h) return;
+
+      const newDate = fd.get('date') || h.date;
+      const newLiters = parseFloat(fd.get('liters'));
+      const newUnitCost = parseFloat(fd.get('unitCost'));
+      const newNote = (fd.get('note') || '').trim();
+      if (isNaN(newLiters) || newLiters <= 0 || isNaN(newUnitCost) || newUnitCost < 0) {
+        showToast('সঠিক লিটার ও প্রতি লিটার কেনা দাম দিন!', 'warning');
+        return;
+      }
+
+      const oldLiters = Number(h.liters || 0);
+      const oldUnitCost = Number(h.unitCost || 0);
+      const oldDate = h.date;
+      const literDelta = Number((newLiters - oldLiters).toFixed(2));
+
+      // Update history entry
+      h.date = newDate;
+      h.liters = Number(newLiters.toFixed(2));
+      h.unitCost = Number(newUnitCost.toFixed(2));
+      h.totalCost = Number((newLiters * newUnitCost).toFixed(2));
+      h.note = newNote;
+
+      // Update loose stock
+      p.looseLiters = Number(Math.max(0, (Number(p.looseLiters) || 0) + literDelta).toFixed(2));
+
+      // Update matching loose FIFO batch
+      if (!Array.isArray(p.looseBatches)) p.looseBatches = [];
+      let lb = h.looseBatchId
+        ? p.looseBatches.find(b => b.id === h.looseBatchId)
+        : p.looseBatches.find(b => b.date === oldDate && Number(b.unitCost) === oldUnitCost);
+      const matchedBatchId = lb ? lb.id : (h.looseBatchId || '');
+
+      if (lb) {
+        lb.date = newDate;
+        lb.unitCost = Number(newUnitCost.toFixed(4));
+        lb.qty = Number(Math.max(0, (Number(lb.qty) || 0) + literDelta).toFixed(4));
+        if (lb.qty <= 0.0001) {
+          p.looseBatches = p.looseBatches.filter(b => b.id !== lb.id);
+        }
+      } else if (literDelta > 0) {
+        const newLbId = h.looseBatchId || uid('lb');
+        h.looseBatchId = newLbId;
+        p.looseBatches.push({ id: newLbId, date: newDate, qty: literDelta, unitCost: Number(newUnitCost.toFixed(4)) });
+      }
+
+      // If latest entry, update default per-liter buyPrice
+      if (p.fuelInputHistory.length > 0 && p.fuelInputHistory[0].id === histId) {
+        p.buyPrice = Number(newUnitCost.toFixed(2));
+      }
+
+      // Retroactively recalculate sales & dailyCash costs if this batch was already consumed
+      if (matchedBatchId && oldUnitCost !== newUnitCost) {
+        state.sales.forEach(s => {
+          let saleChanged = false;
+          s.items.forEach(item => {
+            if (!Array.isArray(item.consumedBatches)) return;
+            let itemChanged = false;
+            item.consumedBatches.forEach(cb => {
+              if (cb.id === matchedBatchId) {
+                cb.unitCost = Number(newUnitCost.toFixed(4));
+                itemChanged = true;
+              }
+            });
+            if (itemChanged) {
+              saleChanged = true;
+              item.costTotal = Number(item.consumedBatches.reduce((sum, cb) => sum + (Number(cb.qty) * Number(cb.unitCost)), 0).toFixed(2));
+              item.profit = Number((Number(item.total) - item.costTotal).toFixed(2));
+            }
+          });
+          if (saleChanged) {
+            s.totalCost = Number(s.items.reduce((sum, i) => sum + Number(i.costTotal || 0), 0).toFixed(2));
+            s.totalProfit = Number((Number(s.todayTotal) - s.totalCost).toFixed(2));
+          }
+        });
+
+        const kind = pid === 'p10' ? 'petrol' : 'octane';
+        const arrKey = kind + 'ConsumedLooseBatches';
+        const costKey = kind + 'CostTotal';
+        Object.keys(state.dailyCash).forEach(d => {
+          const dc = state.dailyCash[d];
+          if (Array.isArray(dc[arrKey]) && dc[arrKey].length > 0) {
+            let changed = false;
+            dc[arrKey].forEach(cb => {
+              if (cb.id === matchedBatchId) {
+                cb.unitCost = Number(newUnitCost.toFixed(4));
+                changed = true;
+              }
+            });
+            if (changed) {
+              dc[costKey] = Number(dc[arrKey].reduce((sum, cb) => sum + (Number(cb.qty) * Number(cb.unitCost)), 0).toFixed(2));
+            }
+          }
+        });
+      }
+
+      logEditHistory(
+        'পেট্রোল / অকটেন',
+        `${p.name} ইনপুট এডিট`,
+        `তারিখ: ${oldDate} → ${newDate} | পরিমাণ: ${fmtNum(oldLiters)} লি. → ${fmtNum(newLiters)} লি. | কেনা দাম: ${fmtTaka(oldUnitCost)}/লি. → ${fmtTaka(newUnitCost)}/লি.`
+      );
+      saveState();
+      showToast(`${p.name} ইনপুট তথ্য আপডেট হয়েছে!`);
+      renderCurrentTab();
+      openFuelInputHistoryModal(pid);
     }
 
     function onPurchProdChange() {
@@ -2797,7 +3108,10 @@
                   <input type="date" name="date" value="${state.workingDate}" required class="px-3 py-2 rounded-xl border text-sm" />
                   <select name="type" class="px-3 py-2 rounded-xl border text-sm bg-white"><option value="deposit">ব্যাংকে জমা</option><option value="withdraw">উত্তোলন</option></select>
                 </div>
-                <input name="bankName" required placeholder="ব্যাংকের নাম *" class="w-full px-3 py-2 rounded-xl border text-sm" />
+                <select id="bank-name-select" name="bankName" onchange="onBankNameSelectChange()" required class="w-full px-3 py-2 rounded-xl border text-sm bg-white font-semibold">
+                  ${BANK_NAMES.map(b => `<option value="${esc(b)}">${esc(b)}</option>`).join('')}
+                </select>
+                <input id="bank-custom-name" name="customBankName" placeholder="অন্যান্য ব্যাংকের নাম লিখুন *" class="hidden w-full px-3 py-2 rounded-xl border text-sm" />
                 <input name="personName" placeholder="লেনদেনকারীর নাম (ঐচ্ছিক)" class="w-full px-3 py-2 rounded-xl border text-sm" />
                 <input name="amount" type="number" step="0.01" min="1" required placeholder="টাকার পরিমাণ (৳) *" class="w-full px-3 py-2 rounded-xl border text-sm font-bold" />
                 <input name="note" placeholder="নোট (ঐচ্ছিক)" class="w-full px-3 py-2 rounded-xl border text-sm" />
@@ -2819,9 +3133,27 @@
       `;
     }
 
+    function onBankNameSelectChange() {
+      const sel = document.getElementById('bank-name-select');
+      const customInp = document.getElementById('bank-custom-name');
+      if (!sel || !customInp) return;
+      if (sel.value === 'অন্যান্য') {
+        customInp.classList.remove('hidden');
+        customInp.required = true;
+      } else {
+        customInp.classList.add('hidden');
+        customInp.required = false;
+        customInp.value = '';
+      }
+    }
+
     function submitBank(e) {
       e.preventDefault(); const fd = new FormData(e.target);
-      const date = fd.get('date'), type = fd.get('type'), bankName = fd.get('bankName').trim(), personName = fd.get('personName').trim(), amount = parseFloat(fd.get('amount')) || 0, note = fd.get('note').trim();
+      const date = fd.get('date'), type = fd.get('type');
+      const selectedBank = (fd.get('bankName') || '').trim();
+      const customBank = (fd.get('customBankName') || '').trim();
+      const bankName = selectedBank === 'অন্যান্য' ? (customBank || 'অন্যান্য') : selectedBank;
+      const personName = fd.get('personName').trim(), amount = parseFloat(fd.get('amount')) || 0, note = fd.get('note').trim();
       state.bankTransactions.unshift({ id: uid('bk'), date, createdAt: Date.now(), type, bankName, personName, amount, note });
       if (type === 'deposit') state.expenses.unshift({ id: uid('exp'), date, createdAt: Date.now(), category: 'ব্যাংক জমা', note: `${bankName}${personName ? ' ('+personName+')' : ''}${note ? ' - '+note : ''}`, amount, autoSource: 'bank' });
       saveState(); showToast(type === 'deposit' ? 'ব্যাংকে জমা ও আজকের খরচে যুক্ত হয়েছে!' : 'ব্যাংক উত্তোলন সেভ হয়েছে!'); renderCurrentTab();
@@ -2834,7 +3166,13 @@
         openModal('কোম্পানি এডিট', `<form onsubmit="saveEditComp(event,'${id}')" class="space-y-3"><input name="name" value="${esc(c.name)}" required class="w-full px-3 py-2 rounded-xl border" /><input name="phone" value="${esc(c.phone)}" placeholder="ফোন" class="w-full px-3 py-2 rounded-xl border" /><input name="address" value="${esc(c.address)}" placeholder="ঠিকানা" class="w-full px-3 py-2 rounded-xl border" /><input name="openingDue" type="number" value="${c.openingDue||0}" class="w-full px-3 py-2 rounded-xl border" /><button class="w-full py-2.5 rounded-xl bg-indigo-600 text-white font-bold">আপডেট</button></form>`, 'max-w-sm');
       });
     }
-    function saveEditComp(e, id) { e.preventDefault(); const fd = new FormData(e.target); const c = state.companies.find(x => x.id === id); c.name = fd.get('name').trim(); c.phone = fd.get('phone').trim(); c.address = fd.get('address').trim(); c.openingDue = parseFloat(fd.get('openingDue')) || 0; saveState(); closeModal(); showToast('আপডেট হয়েছে!'); renderCurrentTab(); }
+    function saveEditComp(e, id) {
+      e.preventDefault(); const fd = new FormData(e.target); const c = state.companies.find(x => x.id === id); if (!c) return;
+      const oldTxt = `${c.name}, প্রারম্ভিক: ${fmtTaka(c.openingDue || 0)}`;
+      c.name = fd.get('name').trim(); c.phone = fd.get('phone').trim(); c.address = fd.get('address').trim(); c.openingDue = parseFloat(fd.get('openingDue')) || 0;
+      logEditHistory('কোম্পানি', 'কোম্পানি এডিট', `আগে: ${oldTxt} → পরে: ${c.name}, প্রারম্ভিক: ${fmtTaka(c.openingDue)}`);
+      saveState(); closeModal(); showToast('আপডেট হয়েছে!'); renderCurrentTab();
+    }
     function openPayCompModal(id) { const c = state.companies.find(x => x.id === id); if (!c) return; openModal(`টাকা প্রদান: ${esc(c.name)}`, `<form onsubmit="saveCompPay(event,'${id}')" class="space-y-3"><input type="date" name="date" value="${state.workingDate}" class="w-full px-3 py-2 rounded-xl border" /><input type="number" step="0.01" min="1" name="amount" required placeholder="টাকার পরিমাণ (৳)" class="w-full px-3 py-2 rounded-xl border font-bold" /><input name="note" placeholder="নোট (ঐচ্ছিক)" class="w-full px-3 py-2 rounded-xl border" /><button class="w-full py-2.5 rounded-xl bg-rose-600 text-white font-bold">পরিশোধ সেভ</button></form>`, 'max-w-sm'); }
     function saveCompPay(e, id) {
       e.preventDefault(); const fd = new FormData(e.target); const c = state.companies.find(x => x.id === id);
@@ -2898,7 +3236,13 @@
         openModal('স্টাফ এডিট', `<form onsubmit="saveEditStaff(event,'${id}')" class="space-y-3"><input name="name" value="${esc(s.name)}" required class="w-full px-3 py-2 rounded-xl border" /><input name="role" value="${esc(s.role)}" placeholder="পদবি" class="w-full px-3 py-2 rounded-xl border" /><input name="phone" value="${esc(s.phone)}" placeholder="মোবাইল" class="w-full px-3 py-2 rounded-xl border" /><input name="monthlySalary" type="number" value="${s.monthlySalary}" required class="w-full px-3 py-2 rounded-xl border" /><button class="w-full py-2.5 rounded-xl bg-indigo-600 text-white font-bold">আপডেট</button></form>`, 'max-w-sm');
       });
     }
-    function saveEditStaff(e, id) { e.preventDefault(); const fd = new FormData(e.target); const s = state.staff.find(x => x.id === id); s.name = fd.get('name').trim(); s.role = fd.get('role').trim(); s.phone = fd.get('phone').trim(); s.monthlySalary = parseFloat(fd.get('monthlySalary')) || 0; saveState(); closeModal(); showToast('আপডেট হয়েছে!'); renderCurrentTab(); }
+    function saveEditStaff(e, id) {
+      e.preventDefault(); const fd = new FormData(e.target); const s = state.staff.find(x => x.id === id); if (!s) return;
+      const oldTxt = `${s.name}, বেতন: ${fmtTaka(s.monthlySalary || 0)}`;
+      s.name = fd.get('name').trim(); s.role = fd.get('role').trim(); s.phone = fd.get('phone').trim(); s.monthlySalary = parseFloat(fd.get('monthlySalary')) || 0;
+      logEditHistory('স্টাফ', 'স্টাফ এডিট', `আগে: ${oldTxt} → পরে: ${s.name}, বেতন: ${fmtTaka(s.monthlySalary)}`);
+      saveState(); closeModal(); showToast('আপডেট হয়েছে!'); renderCurrentTab();
+    }
     function openPayStaffModal(id) { openModal('বেতন / অগ্রিম প্রদান', `<form onsubmit="saveStaffPay(event,'${id}')" class="space-y-3"><input type="date" name="date" value="${state.workingDate}" class="w-full px-3 py-2 rounded-xl border" /><input type="number" step="0.01" min="1" name="amount" required placeholder="টাকার পরিমাণ (৳)" class="w-full px-3 py-2 rounded-xl border font-bold" /><input name="note" placeholder="নোট (বেতন/অগ্রিম)" class="w-full px-3 py-2 rounded-xl border" /><button class="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold">সেভ</button></form>`, 'max-w-sm'); }
     function saveStaffPay(e, id) {
       e.preventDefault(); const fd = new FormData(e.target); const s = state.staff.find(x => x.id === id);
@@ -2919,6 +3263,11 @@
     function renderDailyCash(container) {
       const r = getDayReconciliationData(cashDate);
       const actualVal = r.actualCash !== undefined ? r.actualCash : '';
+      const isClosed = Boolean(r.closed);
+      const isUnlockedForEdit = isClosed && unlockedClosedCashDate === cashDate;
+      const isLocked = isClosed && !isUnlockedForEdit;
+      const disAttr = isLocked ? 'disabled' : '';
+      const disCls = isLocked ? 'opacity-70 bg-slate-100 cursor-not-allowed' : 'bg-white';
 
       container.innerHTML = `
         <div class="max-w-4xl mx-auto">
@@ -2926,9 +3275,21 @@
             <div class="flex items-center gap-2.5">
               <i data-lucide="calendar" class="w-5 h-5 text-indigo-600"></i>
               <span class="text-sm font-bold text-slate-700">হিসাবের তারিখ:</span>
-              <input type="date" value="${cashDate}" onchange="cashDate=this.value; renderCurrentTab()" class="px-3 py-1.5 rounded-xl border border-slate-200 text-sm font-bold text-indigo-700" />
+              <input type="date" value="${cashDate}" onchange="cashDate=this.value; unlockedClosedCashDate=null; renderCurrentTab()" class="px-3 py-1.5 rounded-xl border border-slate-200 text-sm font-bold text-indigo-700" />
             </div>
-            ${r.closed ? `<span class="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">✅ এই তারিখের হিসাব ক্লোজ করা হয়েছে</span>` : `<span class="text-xs text-slate-500">চলমান তারিখ: <b>${state.workingDate}</b></span>`}
+            ${isLocked ? `
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">🔒 হিসাব ক্লোজ ও লক করা আছে</span>
+                <button onclick="unlockClosedCashForEdit('${cashDate}')" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1">
+                  <i data-lucide="lock" class="w-3.5 h-3.5"></i> এডিট করুন (পাসওয়ার্ড)
+                </button>
+              </div>
+            ` : isUnlockedForEdit ? `
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-3 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-bold">🔓 এডিট মোড চালু (পরিবর্তন হিস্ট্রিতে থাকবে)</span>
+                <button onclick="unlockedClosedCashDate=null; renderCurrentTab()" class="px-3 py-1 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold">বাতিল</button>
+              </div>
+            ` : `<span class="text-xs text-slate-500">চলমান তারিখ: <b>${state.workingDate}</b></span>`}
           </div>
 
           <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden mb-5">
@@ -2941,9 +3302,9 @@
               <div class="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 bg-teal-50/70">
                 <div>
                   <span class="font-bold text-teal-900">০. সকালের ক্যাশ কত ছিল =</span>
-                  <div class="text-[11px] text-teal-700 mt-0.5">আগের দিনের সমাপনী ক্যাশ থেকে আসে (প্রয়োজনে এডিট করুন)</div>
+                  <div class="text-[11px] text-teal-700 mt-0.5">আগের দিনের সমাপনী ক্যাশ থেকে আসে ${isLocked ? '(লক করা আছে)' : '(প্রয়োজনে এডিট করুন)'}</div>
                 </div>
-                <input id="c-opening" type="number" step="0.01" value="${r.openingCash}" oninput="recalcLiveCash()" placeholder="সকালের ক্যাশ..." class="w-40 px-3 py-1.5 rounded-xl border-2 border-teal-400 bg-white text-right font-bold text-base text-teal-900 outline-none" />
+                <input id="c-opening" type="number" step="0.01" value="${r.openingCash}" ${disAttr} oninput="recalcLiveCash()" placeholder="সকালের ক্যাশ..." class="w-40 px-3 py-1.5 rounded-xl border-2 border-teal-400 ${disCls} text-right font-bold text-base text-teal-900 outline-none" />
               </div>
 
               <div class="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
@@ -2957,9 +3318,9 @@
               <div class="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 bg-amber-50/40">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="font-bold text-slate-800">২. আজকের খুচরা পেট্রোল বিক্রি:</span>
-                  <input id="c-p-liters" type="number" step="0.01" min="0" value="${r.petrolLiters || ''}" placeholder="লিটার" oninput="recalcLiveCash()" class="w-20 px-2.5 py-1 rounded-lg border border-amber-300 bg-white text-center font-bold text-sm" />
+                  <input id="c-p-liters" type="number" step="0.01" min="0" value="${r.petrolLiters || ''}" ${disAttr} placeholder="লিটার" oninput="recalcLiveCash()" class="w-20 px-2.5 py-1 rounded-lg border border-amber-300 ${disCls} text-center font-bold text-sm" />
                   <span class="text-xs text-slate-600">লি. ×</span>
-                  <input id="c-p-rate" type="number" step="0.01" min="0" value="${r.petrolRate}" placeholder="দর" oninput="recalcLiveCash()" class="w-20 px-2.5 py-1 rounded-lg border border-amber-300 bg-white text-center font-bold text-sm" />
+                  <input id="c-p-rate" type="number" step="0.01" min="0" value="${r.petrolRate}" ${disAttr} placeholder="দর" oninput="recalcLiveCash()" class="w-20 px-2.5 py-1 rounded-lg border border-amber-300 ${disCls} text-center font-bold text-sm" />
                   <span class="text-xs text-slate-600">৳ =</span>
                 </div>
                 <span id="c-line2" class="text-base font-bold text-amber-800">${fmtTaka(r.petrolTotal)}</span>
@@ -2968,9 +3329,9 @@
               <div class="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 bg-indigo-50/40">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="font-bold text-slate-800">৩. আজকের খুচরা অকটেন বিক্রি:</span>
-                  <input id="c-o-liters" type="number" step="0.01" min="0" value="${r.octaneLiters || ''}" placeholder="লিটার" oninput="recalcLiveCash()" class="w-20 px-2.5 py-1 rounded-lg border border-indigo-300 bg-white text-center font-bold text-sm" />
+                  <input id="c-o-liters" type="number" step="0.01" min="0" value="${r.octaneLiters || ''}" ${disAttr} placeholder="লিটার" oninput="recalcLiveCash()" class="w-20 px-2.5 py-1 rounded-lg border border-indigo-300 ${disCls} text-center font-bold text-sm" />
                   <span class="text-xs text-slate-600">লি. ×</span>
-                  <input id="c-o-rate" type="number" step="0.01" min="0" value="${r.octaneRate}" placeholder="দর" oninput="recalcLiveCash()" class="w-20 px-2.5 py-1 rounded-lg border border-indigo-300 bg-white text-center font-bold text-sm" />
+                  <input id="c-o-rate" type="number" step="0.01" min="0" value="${r.octaneRate}" ${disAttr} placeholder="দর" oninput="recalcLiveCash()" class="w-20 px-2.5 py-1 rounded-lg border border-indigo-300 ${disCls} text-center font-bold text-sm" />
                   <span class="text-xs text-slate-600">৳ =</span>
                 </div>
                 <span id="c-line3" class="text-base font-bold text-indigo-800">${fmtTaka(r.octaneTotal)}</span>
@@ -2999,13 +3360,26 @@
               <div class="px-5 py-4 bg-slate-50 space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-3">
                   <span class="font-bold text-slate-800 text-base">৮. বাস্তবে ক্যাশ পেয়েছি =</span>
-                  <input id="c-actual" type="number" step="0.01" value="${actualVal}" oninput="recalcLiveCash()" placeholder="হাতে গোনা টাকা..." class="w-44 px-3.5 py-2 rounded-xl border-2 border-indigo-400 bg-white text-right font-bold text-lg text-slate-900 outline-none" />
+                  <input id="c-actual" type="number" step="0.01" value="${actualVal}" ${disAttr} oninput="recalcLiveCash()" placeholder="হাতে গোনা টাকা..." class="w-44 px-3.5 py-2 rounded-xl border-2 border-indigo-400 ${disCls} text-right font-bold text-lg text-slate-900 outline-none" />
                 </div>
                 <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
                   <div id="c-diff-badge" class="text-sm font-bold"></div>
-                  <button onclick="promptCloseDay()" class="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md transition flex items-center gap-2">
-                    <i data-lucide="check-circle-2" class="w-4 h-4"></i> আজকের হিসাব শেষ করি
-                  </button>
+                  ${isLocked ? `
+                    <button onclick="unlockClosedCashForEdit('${cashDate}')" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-sm transition flex items-center gap-2">
+                      <i data-lucide="lock" class="w-4 h-4"></i> পাসওয়ার্ড দিয়ে এডিট করুন
+                    </button>
+                  ` : isUnlockedForEdit ? `
+                    <div class="flex items-center gap-2">
+                      <button onclick="unlockedClosedCashDate=null; renderCurrentTab()" class="px-4 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-sm">বাতিল</button>
+                      <button onclick="saveEditedClosedCash()" class="px-6 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm shadow-md transition flex items-center gap-2">
+                        <i data-lucide="save" class="w-4 h-4"></i> পরিবর্তন সেভ করুন
+                      </button>
+                    </div>
+                  ` : `
+                    <button onclick="promptCloseDay()" class="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md transition flex items-center gap-2">
+                      <i data-lucide="check-circle-2" class="w-4 h-4"></i> আজকের হিসাব শেষ করি
+                    </button>
+                  `}
                 </div>
               </div>
             </div>
@@ -3047,8 +3421,103 @@
       else badge.innerHTML = `<span class="px-3 py-1.5 rounded-lg bg-rose-100 text-rose-800">🔴 কম আছে (লেস): ${fmtTaka(Math.abs(diff))}</span>`;
     }
 
+    function unlockClosedCashForEdit(date) {
+      requirePassword(`ক্লোজড ক্যাশ এডিট করুন (${date})`, () => {
+        unlockedClosedCashDate = date;
+        showToast('এডিট আনলক হয়েছে — পরিবর্তন করে সেভ করুন', 'info');
+        renderCurrentTab();
+      });
+    }
+
+    function saveEditedClosedCash() {
+      if (unlockedClosedCashDate !== cashDate) return;
+      const r = getDayReconciliationData(cashDate);
+      const prev = state.dailyCash[cashDate] || {};
+      const openingCash = parseFloat(document.getElementById('c-opening')?.value) || 0;
+      const pL = parseFloat(document.getElementById('c-p-liters')?.value) || 0;
+      const pR = parseFloat(document.getElementById('c-p-rate')?.value) || 0;
+      const oL = parseFloat(document.getElementById('c-o-liters')?.value) || 0;
+      const oR = parseFloat(document.getElementById('c-o-rate')?.value) || 0;
+      const actRaw = document.getElementById('c-actual')?.value;
+      if (actRaw === '') { showToast('দয়া করে "বাস্তবে ক্যাশ পেয়েছি" ঘরে টাকার পরিমাণ লিখুন!', 'warning'); return; }
+      const actualCash = parseFloat(actRaw) || 0;
+      const expectedCash = Number((openingCash + r.line1Total + (pL * pR) + (oL * oR) - r.line5Expenses - r.line6Due).toFixed(2));
+      const diff = Number((actualCash - expectedCash).toFixed(2));
+
+      const changes = [];
+      if (Number(prev.openingCash || 0) !== openingCash) changes.push(`সকালের ক্যাশ: ${fmtTaka(prev.openingCash || 0)} → ${fmtTaka(openingCash)}`);
+      if (Number(prev.petrolLiters || 0) !== pL || Number(prev.petrolRate || 0) !== pR) changes.push(`পেট্রোল: ${fmtNum(prev.petrolLiters || 0)} লি.×${fmtTaka(prev.petrolRate || 0)} → ${fmtNum(pL)} লি.×${fmtTaka(pR)}`);
+      if (Number(prev.octaneLiters || 0) !== oL || Number(prev.octaneRate || 0) !== oR) changes.push(`অকটেন: ${fmtNum(prev.octaneLiters || 0)} লি.×${fmtTaka(prev.octaneRate || 0)} → ${fmtNum(oL)} লি.×${fmtTaka(oR)}`);
+      if (Number(prev.actualCash || 0) !== actualCash) changes.push(`বাস্তব ক্যাশ: ${fmtTaka(prev.actualCash || 0)} → ${fmtTaka(actualCash)}`);
+      if (changes.length === 0) {
+        unlockedClosedCashDate = null;
+        showToast('কোনো পরিবর্তন করা হয়নি', 'info');
+        renderCurrentTab();
+        return;
+      }
+
+      const petrol = state.products.find(p => p.id === 'p10');
+      const octane = state.products.find(p => p.id === 'p11');
+      const deltaP = Number((pL - (Number(prev.petrolLiters) || 0)).toFixed(2));
+      const deltaO = Number((oL - (Number(prev.octaneLiters) || 0)).toFixed(2));
+      let pCostTotal = Number(prev.petrolCostTotal || 0);
+      let oCostTotal = Number(prev.octaneCostTotal || 0);
+      let pConsumed = Array.isArray(prev.petrolConsumedLooseBatches) ? [...prev.petrolConsumedLooseBatches] : [];
+      let oConsumed = Array.isArray(prev.octaneConsumedLooseBatches) ? [...prev.octaneConsumedLooseBatches] : [];
+
+      if (petrol && deltaP !== 0) {
+        const unitFallback = getFuelFallbackUnitCost(petrol);
+        if (deltaP > 0) {
+          const fifoP = consumeFIFO(petrol.looseBatches, deltaP, unitFallback);
+          pCostTotal = Number((pCostTotal + fifoP.costTotal).toFixed(2));
+          pConsumed.push(...fifoP.consumed);
+          petrol.looseLiters = Number(Math.max(0, (petrol.looseLiters || 0) - deltaP).toFixed(2));
+        } else {
+          const retL = Math.abs(deltaP);
+          const avgCost = (Number(prev.petrolLiters) || 0) > 0 && pCostTotal > 0 ? Number((pCostTotal / Number(prev.petrolLiters)).toFixed(4)) : unitFallback;
+          pCostTotal = Number(Math.max(0, pCostTotal - (retL * avgCost)).toFixed(2));
+          petrol.looseLiters = Number(((petrol.looseLiters || 0) + retL).toFixed(2));
+          petrol.looseBatches.unshift({ id: uid('lb'), date: cashDate, qty: retL, unitCost: avgCost });
+        }
+      }
+      if (octane && deltaO !== 0) {
+        const unitFallback = getFuelFallbackUnitCost(octane);
+        if (deltaO > 0) {
+          const fifoO = consumeFIFO(octane.looseBatches, deltaO, unitFallback);
+          oCostTotal = Number((oCostTotal + fifoO.costTotal).toFixed(2));
+          oConsumed.push(...fifoO.consumed);
+          octane.looseLiters = Number(Math.max(0, (octane.looseLiters || 0) - deltaO).toFixed(2));
+        } else {
+          const retL = Math.abs(deltaO);
+          const avgCost = (Number(prev.octaneLiters) || 0) > 0 && oCostTotal > 0 ? Number((oCostTotal / Number(prev.octaneLiters)).toFixed(4)) : unitFallback;
+          oCostTotal = Number(Math.max(0, oCostTotal - (retL * avgCost)).toFixed(2));
+          octane.looseLiters = Number(((octane.looseLiters || 0) + retL).toFixed(2));
+          octane.looseBatches.unshift({ id: uid('lb'), date: cashDate, qty: retL, unitCost: avgCost });
+        }
+      }
+
+      state.dailyCash[cashDate] = {
+        openingCash,
+        petrolLiters: pL, petrolRate: pR, petrolCostTotal: pCostTotal, petrolConsumedLooseBatches: pConsumed,
+        octaneLiters: oL, octaneRate: oR, octaneCostTotal: oCostTotal, octaneConsumedLooseBatches: oConsumed,
+        expectedCash, actualCash, diff, closed: true
+      };
+
+      const nextDate = addDays(cashDate, 1);
+      if (state.dailyCash[nextDate] && !state.dailyCash[nextDate].closed) {
+        state.dailyCash[nextDate].openingCash = actualCash;
+      }
+
+      logEditHistory('ক্যাশ মিলানো', `ক্লোজড ক্যাশ এডিট (${cashDate})`, changes.join(' | '));
+      unlockedClosedCashDate = null;
+      saveState();
+      showToast('ক্লোজড ক্যাশ হিসাব আপডেট ও এডিট হিস্ট্রিতে সংরক্ষিত হয়েছে!');
+      renderCurrentTab();
+    }
+
     function promptCloseDay() {
       const r = getDayReconciliationData(cashDate);
+      if (r.closed) { showToast('এই তারিখের হিসাব ইতিমধ্যে ক্লোজ করা আছে। এডিট করতে পাসওয়ার্ড দিন।', 'warning'); return; }
       const openingCash = parseFloat(document.getElementById('c-opening')?.value) || 0;
       const pL = parseFloat(document.getElementById('c-p-liters').value) || 0;
       const pR = parseFloat(document.getElementById('c-p-rate').value) || 0;
@@ -3089,13 +3558,13 @@
           let oConsumed = Array.isArray(prev.octaneConsumedLooseBatches) ? [...prev.octaneConsumedLooseBatches] : [];
 
           if (deltaP > 0 && petrol) {
-            const fifoP = consumeFIFO(petrol.looseBatches, deltaP, petrol.buyPrice / 200);
+            const fifoP = consumeFIFO(petrol.looseBatches, deltaP, getFuelFallbackUnitCost(petrol));
             pCostTotal = Number((pCostTotal + fifoP.costTotal).toFixed(2));
             pConsumed.push(...fifoP.consumed);
             petrol.looseLiters = Number(Math.max(0, (petrol.looseLiters || 0) - deltaP).toFixed(2));
           }
           if (deltaO > 0 && octane) {
-            const fifoO = consumeFIFO(octane.looseBatches, deltaO, octane.buyPrice / 200);
+            const fifoO = consumeFIFO(octane.looseBatches, deltaO, getFuelFallbackUnitCost(octane));
             oCostTotal = Number((oCostTotal + fifoO.costTotal).toFixed(2));
             oConsumed.push(...fifoO.consumed);
             octane.looseLiters = Number(Math.max(0, (octane.looseLiters || 0) - deltaO).toFixed(2));
@@ -3441,11 +3910,89 @@
       requirePassword('ক্লোজড মাস আনলক করুন', () => {
         showConfirm('মাসের হিসাব আনলক করুন', `আপনি কি ${ym} মাসের ক্লোজড হিসাব পুনরায় এডিট করার জন্য আনলক করতে চান?`, () => {
           delete state.closedMonths[ym];
+          logEditHistory('লাভ-ক্ষতি', 'ক্লোজড মাস আনলক', `${ym} মাসের ক্লোজড হিসাব আনলক করা হয়েছে`);
           saveState();
           showToast('মাসের হিসাব আনলক করা হয়েছে', 'info');
           renderCurrentTab();
         });
       });
+    }
+
+    /*************************************************************************
+     * ১৪.৫ স্থায়ী এডিট হিস্ট্রি (এডিট বা ডিলিট করা যাবে না)
+     *************************************************************************/
+    function renderEditHistory(container) {
+      const all = Array.isArray(state.editHistory) ? state.editHistory : [];
+      const cats = ['all', ...Array.from(new Set(all.map(x => x.category).filter(Boolean)))];
+      const q = editHistorySearch.trim().toLowerCase();
+      const filtered = all.filter(item => {
+        if (editHistoryFilter !== 'all' && item.category !== editHistoryFilter) return false;
+        if (!q) return true;
+        return (item.category || '').toLowerCase().includes(q) ||
+               (item.action || '').toLowerCase().includes(q) ||
+               (item.detail || '').toLowerCase().includes(q) ||
+               (item.date || '').includes(q);
+      });
+
+      container.innerHTML = `
+        <div class="space-y-4">
+          <div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                <i data-lucide="shield-check" class="w-5 h-5"></i>
+              </div>
+              <div>
+                <h3 class="font-bold text-sm sm:text-base text-amber-950">স্থায়ী এডিট ও ডিলিট হিস্ট্রি (সুরক্ষিত লগ)</h3>
+                <p class="text-xs text-amber-800">অ্যাপের প্রতিটি এডিট, ডিলিট ও ক্যাশ পরিবর্তনের সম্পূর্ণ রেকর্ড এখানে স্থায়ীভাবে সংরক্ষিত থাকে। কোনো রেকর্ড এডিট বা ডিলিট করা যাবে না।</p>
+              </div>
+            </div>
+            <span class="px-3 py-1 rounded-full bg-white border border-amber-300 text-amber-900 text-xs font-bold">মোট রেকর্ড: ${toBnDigits(all.length)} টি</span>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+            <input type="text" value="${esc(editHistorySearch)}" oninput="editHistorySearch=this.value; renderCurrentTab()" placeholder="🔍 তারিখ, ধরন বা বিবরণ দিয়ে খুঁজুন..." class="px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white w-full sm:w-72" />
+            <div class="flex flex-wrap gap-1.5">
+              ${cats.map(cat => `
+                <button onclick="editHistoryFilter='${esc(cat)}'; renderCurrentTab()" class="px-3 py-1.5 rounded-xl text-xs font-bold transition ${editHistoryFilter === cat ? 'bg-slate-900 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}">
+                  ${cat === 'all' ? 'সবগুলো' : esc(cat)}
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs sm:text-sm text-left">
+                <thead class="bg-slate-50 border-b text-slate-600">
+                  <tr>
+                    <th class="px-4 py-3 whitespace-nowrap">তারিখ ও সময়</th>
+                    <th class="px-4 py-3 whitespace-nowrap">বিভাগ</th>
+                    <th class="px-4 py-3 whitespace-nowrap">অ্যাকশন</th>
+                    <th class="px-4 py-3">কী পরিবর্তন হয়েছে (বিস্তারিত)</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${filtered.length === 0 ? `
+                    <tr><td colspan="4" class="text-center py-10 text-slate-400">কোনো এডিট হিস্ট্রি পাওয়া যায়নি</td></tr>
+                  ` : filtered.map(h => `
+                    <tr class="hover:bg-slate-50/70">
+                      <td class="px-4 py-3 whitespace-nowrap align-top">
+                        <div class="font-bold text-slate-800">${esc(h.date || '')}</div>
+                        <div class="text-[11px] text-slate-500">${esc(h.time || '')}</div>
+                      </td>
+                      <td class="px-4 py-3 whitespace-nowrap align-top">
+                        <span class="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold">${esc(h.category)}</span>
+                      </td>
+                      <td class="px-4 py-3 whitespace-nowrap align-top font-bold text-slate-800">${esc(h.action)}</td>
+                      <td class="px-4 py-3 text-slate-700 leading-relaxed">${esc(h.detail)}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
     }
 
     /*************************************************************************
@@ -3457,36 +4004,57 @@
       const a = document.createElement('a'); a.href = url; a.download = `mama_vagne_backup_${state.workingDate}.json`; a.click();
       URL.revokeObjectURL(url); showToast('ব্যাকআপ ডাউনলোড হয়েছে!');
     }
+    function triggerRestoreBackup() {
+      requirePassword('ব্যাকআপ রিস্টোর করুন', () => {
+        const inp = document.getElementById('restore-backup-input');
+        if (inp) { inp.value = ''; inp.click(); }
+      }, ADMIN_PASSWORD, 'ব্যাকআপ রিস্টোর করতে অ্যাডমিন পাসওয়ার্ড প্রয়োজন');
+    }
+
     function importBackup(e) {
       const f = e.target.files[0]; if (!f) return;
       const r = new FileReader();
       r.onload = ev => {
-        try { state = normalizeState(JSON.parse(ev.target.result)); syncBangladeshDate(false); cashDate = state.workingDate; saveState(); showToast('রিস্টোর সফল!'); renderSidebar(); renderCurrentTab(); }
+        try {
+          const prevHistory = Array.isArray(state.editHistory) ? [...state.editHistory] : [];
+          const restored = normalizeState(JSON.parse(ev.target.result));
+          const mergedMap = new Map();
+          [...(restored.editHistory || []), ...prevHistory].forEach(h => { if (h && h.id) mergedMap.set(h.id, h); });
+          restored.editHistory = Array.from(mergedMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          state = restored;
+          syncBangladeshDate(false);
+          cashDate = state.workingDate;
+          logEditHistory('সিস্টেম', 'ব্যাকআপ রিস্টোর', `ফাইল: ${f.name}`);
+          saveState(); showToast('রিস্টোর সফল!'); renderSidebar(); renderCurrentTab();
+        }
         catch { showToast('সঠিক ফাইল নয়!', 'error'); }
       };
       r.readAsText(f);
     }
 
     function loadDemoData() {
-      showConfirm('ডেমো ডাটা লোড', 'নমুনা স্টক, FIFO ব্যাচ, লিংকড প্যাকেজ, পাইকারি/খুচরা কাস্টমার ও নোটসহ ডেমো ডাটা লোড হবে। নিশ্চিত?', () => {
-        const t = sysTodayStr();
-        const d1 = addDays(t, -1), d3 = addDays(t, -3);
-        const baseTs = Date.now();
-        state = getInitialState();
-        state.workingDate = t; cashDate = t; profitDate = t; profitMonth = t.slice(0, 7);
+      requirePassword('ডেমো ডাটা লোড করুন', () => {
+        showConfirm('ডেমো ডাটা লোড', 'নমুনা স্টক, FIFO ব্যাচ, লিংকড প্যাকেজ, পাইকারি/খুচরা কাস্টমার ও নোটসহ ডেমো ডাটা লোড হবে। নিশ্চিত?', () => {
+          const existingHistory = Array.isArray(state.editHistory) ? [...state.editHistory] : [];
+          const t = sysTodayStr();
+          const d1 = addDays(t, -1), d3 = addDays(t, -3);
+          const baseTs = Date.now();
+          state = getInitialState();
+          state.editHistory = existingHistory;
+          state.workingDate = t; cashDate = t; profitDate = t; profitMonth = t.slice(0, 7);
 
-        const p1 = state.products.find(p => p.id === 'p1');
-        p1.stock = 40; p1.batches = [{ id: 'b1', purchaseId: 'purch1', date: d3, qty: 15, originalQty: 15, unitCost: 1320 }, { id: 'b2', purchaseId: 'purch2', date: d1, qty: 25, originalQty: 25, unitCost: 1360 }];
-        const p9 = state.products.find(p => p.id === 'p9');
-        p9.stock = 5; p9.batches = [{ id: 'b3', purchaseId: 'purch3', date: d3, qty: 5, originalQty: 5, unitCost: 21000 }];
-        const p10 = state.products.find(p => p.id === 'p10');
-        p10.intactDrums = 4; p10.looseLiters = 150;
-        p10.batches = [{ id: 'b4', purchaseId: 'purch4', date: d3, qty: 4, originalQty: 4, unitCost: 24000 }];
-        p10.looseBatches = [{ id: 'lb1', sourceBatchId: 'b4', date: d1, qty: 150, unitCost: 120 }];
-        const p11 = state.products.find(p => p.id === 'p11');
-        p11.intactDrums = 2; p11.looseLiters = 165;
-        p11.batches = [{ id: 'b5', purchaseId: 'purch5', date: d3, qty: 2, originalQty: 2, unitCost: 25000 }];
-        p11.looseBatches = [{ id: 'lb2', sourceBatchId: 'b5', date: d1, qty: 165, unitCost: 125 }];
+          const p1 = state.products.find(p => p.id === 'p1');
+          p1.stock = 40; p1.batches = [{ id: 'b1', purchaseId: 'purch1', date: d3, qty: 15, originalQty: 15, unitCost: 1320 }, { id: 'b2', purchaseId: 'purch2', date: d1, qty: 25, originalQty: 25, unitCost: 1360 }];
+          const p9 = state.products.find(p => p.id === 'p9');
+          p9.stock = 5; p9.batches = [{ id: 'b3', purchaseId: 'purch3', date: d3, qty: 5, originalQty: 5, unitCost: 21000 }];
+          const p10 = state.products.find(p => p.id === 'p10');
+          p10.looseLiters = 199; p10.buyPrice = 120;
+          p10.looseBatches = [{ id: 'lb1', date: d1, qty: 199, unitCost: 120 }];
+          p10.fuelInputHistory = [{ id: 'fh1', looseBatchId: 'lb1', date: d1, createdAt: baseTs - 3000, liters: 199, unitCost: 120, totalCost: 23880, note: 'ড্রাম থেকে বের করা হয়েছে' }];
+          const p11 = state.products.find(p => p.id === 'p11');
+          p11.looseLiters = 201; p11.buyPrice = 125;
+          p11.looseBatches = [{ id: 'lb2', date: d1, qty: 201, unitCost: 125 }];
+          p11.fuelInputHistory = [{ id: 'fh2', looseBatchId: 'lb2', date: d1, createdAt: baseTs - 2500, liters: 201, unitCost: 125, totalCost: 25125, note: 'ড্রাম থেকে বের করা হয়েছে' }];
 
         state.purchases.push(
           { id: 'purch2', date: d1, createdAt: baseTs - 2000, companyId: 'comp1', productId: 'p1', qty: 25, unitPrice: 1360, total: 34000, paid: 20000, due: 14000 },
@@ -3516,16 +4084,24 @@
         state.dailyCash[d1] = { openingCash: 5000, petrolLiters: 40, petrolRate: 127, petrolCostTotal: 4800, octaneLiters: 25, octaneRate: 132, octaneCostTotal: 3125, expectedCash: 13380, actualCash: 13230, diff: -150, closed: true };
         state.dailyCash[t] = { openingCash: 13230, petrolLiters: 50, petrolRate: 127, petrolCostTotal: 6000, octaneLiters: 30, octaneRate: 132, octaneCostTotal: 3750 };
 
+        logEditHistory('সিস্টেম', 'ডেমো ডাটা লোড', 'নমুনা ডেমো ডাটা লোড করা হয়েছে');
         saveState(); showToast('ডেমো ডাটা সফলভাবে লোড হয়েছে!'); renderSidebar(); renderCurrentTab();
-      });
+        });
+      }, ADMIN_PASSWORD, 'ডেমো ডাটা লোড করতে অ্যাডমিন পাসওয়ার্ড প্রয়োজন');
     }
 
     function confirmResetAll() {
       requirePassword('সব ডাটা রিসেট করুন', () => {
-        showConfirm('সব ডাটা মুছুন', 'সতর্কতা! সকল হিসাব মুছে যাবে। নিশ্চিত?', () => {
-          state = getInitialState(); cashDate = state.workingDate; saveState(); showToast('রিসেট সম্পন্ন!', 'info'); renderSidebar(); renderCurrentTab();
+        showConfirm('সব ডাটা মুছুন', 'সতর্কতা! সকল হিসাব মুছে যাবে (তবে এডিট হিস্ট্রি স্থায়ীভাবে সংরক্ষিত থাকবে)। নিশ্চিত?', () => {
+          const preservedHistory = Array.isArray(state.editHistory) ? [...state.editHistory] : [];
+          state = getInitialState();
+          state.editHistory = preservedHistory;
+          cashDate = state.workingDate;
+          unlockedClosedCashDate = null;
+          logEditHistory('সিস্টেম', 'সব ডাটা রিসেট', 'অ্যাডমিন পাসওয়ার্ড দিয়ে সব হিসাব রিসেট করা হয়েছে');
+          saveState(); showToast('রিসেট সম্পন্ন!', 'info'); renderSidebar(); renderCurrentTab();
         }, 'রিসেট করুন', 'bg-rose-600 hover:bg-rose-700');
-      });
+      }, ADMIN_PASSWORD, 'রিসেট করতে অ্যাডমিন পাসওয়ার্ড প্রয়োজন');
     }
 
     let bdClockInterval = null;
