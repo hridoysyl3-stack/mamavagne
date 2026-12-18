@@ -141,6 +141,19 @@
           <span class="text-slate-400 flex items-center gap-1.5"><i data-lucide="calendar-check" class="w-3.5 h-3.5 text-emerald-400"></i> চলমান তারিখ:</span>
           <span id="sidebar-working-date" class="font-bold text-emerald-400"></span>
         </div>
+        <button type="button" onclick="openStorageDetailsModal()" title="মাসভিত্তিক ডাটা সাইজ বিস্তারিত দেখুন" class="w-full text-left px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-800 border border-slate-700 transition space-y-1.5">
+          <div class="flex items-center justify-between text-[11px]">
+            <span class="text-slate-300 font-semibold flex items-center gap-1.5"><i data-lucide="hard-drive" class="w-3.5 h-3.5 text-sky-400"></i> ডাটা সাইজ মিটার</span>
+            <span id="data-size-text" class="font-bold text-emerald-400 tabular-nums">০ KB / ১০২৪ KB</span>
+          </div>
+          <div class="w-full h-1.5 rounded-full bg-slate-700 overflow-hidden">
+            <div id="data-size-bar" class="h-full rounded-full bg-emerald-500 transition-all duration-300" style="width: 1%"></div>
+          </div>
+          <div id="data-size-sub" class="text-[10px] text-slate-400 flex items-center justify-between">
+            <span>মাসভিত্তিক সিঙ্ক চালু</span>
+            <span class="text-sky-400 underline">বিস্তারিত</span>
+          </div>
+        </button>
         <div class="grid grid-cols-2 gap-2">
           <button onclick="exportBackup()" class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-emerald-600 text-xs font-medium text-slate-200 hover:text-white transition">
             <i data-lucide="download" class="w-3.5 h-3.5"></i> ব্যাকআপ
@@ -233,7 +246,7 @@
       { id: 'p16', name: 'চুলার পার্টস',   pnlCat: 'stove', type: 'std', isOil: false, unit: 'টি', stock: 0, buyPrice: 150,  sellPrice: 250,  batches: [] }
     ];
 
-    const GENERAL_EXPENSE_CATS = ['বাসার বাজার','অটো ভাড়া','DI গাড়ী ভাড়া', 'চা/নাস্তা', 'দান','পরিবহন/লেবার','বিদ্যুৎ বিল','দোকান ভাড়া','অন্যান্য'];
+    const GENERAL_EXPENSE_CATS = ['বাসার বাজার', 'চা-কফি/নাস্তা', 'ভিক্ষা/দান', 'বিদ্যুৎ বিল', 'দোকান ভাড়া', 'পরিবহন/লেবার', 'অন্যান্য'];
 
     const NAV_ITEMS = [
       { id: 'dashboard', label: 'ড্যাশবোর্ড',          icon: 'layout-dashboard' },
@@ -477,10 +490,244 @@
     // পেজ লোডের শুরুতেই বাংলাদেশ তারিখ সিঙ্ক
     syncBangladeshDate(false);
 
+    function getMonthKeyFromDate(d) {
+      if (typeof d === 'string' && /^\d{4}-\d{2}/.test(d)) return d.slice(0, 7);
+      return 'other';
+    }
+
+    // পুরো স্টেটকে মূল ডকুমেন্ট (core) এবং মাসভিত্তিক ডকুমেন্টে (months/{YYYY-MM}) ভাগ করা
+    function partitionStateByMonth(rawState) {
+      const clean = JSON.parse(JSON.stringify(rawState || getInitialState()));
+      const months = {};
+      const ensureMonth = (ym) => {
+        if (!months[ym]) {
+          months[ym] = {
+            monthKey: ym,
+            sales: [],
+            purchases: [],
+            expenses: [],
+            wholesalePayments: [],
+            retailPayments: [],
+            companyPayments: [],
+            staffPayments: [],
+            bankTransactions: [],
+            dailyCash: {},
+            editHistory: []
+          };
+        }
+        return months[ym];
+      };
+
+      const arrayFields = [
+        'sales', 'purchases', 'expenses',
+        'wholesalePayments', 'retailPayments',
+        'companyPayments', 'staffPayments',
+        'bankTransactions', 'editHistory'
+      ];
+      arrayFields.forEach(field => {
+        const list = Array.isArray(clean[field]) ? clean[field] : [];
+        list.forEach(item => {
+          const ym = getMonthKeyFromDate(item && item.date);
+          ensureMonth(ym)[field].push(item);
+        });
+      });
+
+      const dcObj = clean.dailyCash && typeof clean.dailyCash === 'object' ? clean.dailyCash : {};
+      Object.keys(dcObj).forEach(dateKey => {
+        const ym = getMonthKeyFromDate(dateKey);
+        ensureMonth(ym).dailyCash[dateKey] = dcObj[dateKey];
+      });
+
+      const monthKeys = Object.keys(months).sort((a, b) => b.localeCompare(a));
+      const core = {
+        schemaVersion: 2,
+        lastModified: Number(clean.lastModified || Date.now()),
+        workingDate: clean.workingDate || sysTodayStr(),
+        products: clean.products || [],
+        wholesaleCustomers: clean.wholesaleCustomers || [],
+        retailCustomers: clean.retailCustomers || [],
+        companies: clean.companies || [],
+        staff: clean.staff || [],
+        closedMonths: clean.closedMonths || {},
+        monthKeys
+      };
+      return { core, months, monthKeys };
+    }
+
+    // ক্লাউডের মূল ডকুমেন্ট + সব মাসভিত্তিক ডকুমেন্ট একত্র করে পূর্ণ স্টেট তৈরি করা
+    function mergeShardedState(coreDoc, monthDocsList) {
+      const merged = {
+        ...coreDoc,
+        sales: [],
+        purchases: [],
+        expenses: [],
+        wholesalePayments: [],
+        retailPayments: [],
+        companyPayments: [],
+        staffPayments: [],
+        bankTransactions: [],
+        dailyCash: {},
+        editHistory: []
+      };
+      const arrayFields = [
+        'sales', 'purchases', 'expenses',
+        'wholesalePayments', 'retailPayments',
+        'companyPayments', 'staffPayments',
+        'bankTransactions', 'editHistory'
+      ];
+      (Array.isArray(monthDocsList) ? monthDocsList : []).forEach(md => {
+        if (!md || typeof md !== 'object') return;
+        arrayFields.forEach(field => {
+          if (Array.isArray(md[field])) merged[field].push(...md[field]);
+        });
+        if (md.dailyCash && typeof md.dailyCash === 'object') {
+          Object.assign(merged.dailyCash, md.dailyCash);
+        }
+      });
+
+      // নতুন এন্ট্রিগুলো আগে রাখার জন্য তারিখ ও createdAt অনুযায়ী সাজানো
+      const sortNewestFirst = (a, b) => {
+        const tDiff = (Number(b && b.createdAt) || 0) - (Number(a && a.createdAt) || 0);
+        if (tDiff !== 0) return tDiff;
+        return String((b && b.date) || '').localeCompare(String((a && a.date) || ''));
+      };
+      arrayFields.forEach(field => merged[field].sort(sortNewestFirst));
+      return merged;
+    }
+
+    function utf8ByteSize(obj) {
+      try {
+        const str = JSON.stringify(obj);
+        if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(str).length;
+        return new Blob([str]).size;
+      } catch {
+        return 0;
+      }
+    }
+
+    function fmtKB(bytes) {
+      const kb = bytes / 1024;
+      if (kb < 10) return toBnDigits(kb.toFixed(1)) + ' KB';
+      return toBnDigits(Math.round(kb)) + ' KB';
+    }
+
+    function computeStorageMetrics(st = state) {
+      const limitBytes = 1048576; // 1 MB Firestore per-document hard limit
+      const { core, months, monthKeys } = partitionStateByMonth(st);
+      const coreBytes = utf8ByteSize(core);
+      const monthStats = monthKeys.map(ym => {
+        const m = months[ym];
+        const bytes = utf8ByteSize(m);
+        return {
+          monthKey: ym,
+          bytes,
+          pct: Math.min(100, (bytes / limitBytes) * 100),
+          salesCount: m.sales.length,
+          purchasesCount: m.purchases.length,
+          expensesCount: m.expenses.length,
+          historyCount: m.editHistory.length
+        };
+      });
+      const maxMonthBytes = monthStats.reduce((mx, m) => Math.max(mx, m.bytes), 0);
+      const maxDocBytes = Math.max(coreBytes, maxMonthBytes);
+      const totalBytes = coreBytes + monthStats.reduce((sum, m) => sum + m.bytes, 0);
+      const maxPct = Math.min(100, (maxDocBytes / limitBytes) * 100);
+      return { limitBytes, coreBytes, monthStats, maxDocBytes, totalBytes, maxPct };
+    }
+
+    function updateDataSizeMeter() {
+      const textEl = document.getElementById('data-size-text');
+      const barEl = document.getElementById('data-size-bar');
+      const subEl = document.getElementById('data-size-sub');
+      if (!textEl || !barEl) return;
+      const m = computeStorageMetrics(state);
+      const pct = m.maxPct;
+      textEl.textContent = `${fmtKB(m.maxDocBytes)} / ১০২৪ KB`;
+
+      let colorText = 'text-emerald-400';
+      let colorBar = 'bg-emerald-500';
+      if (pct >= 80) { colorText = 'text-rose-400'; colorBar = 'bg-rose-500'; }
+      else if (pct >= 60) { colorText = 'text-amber-400'; colorBar = 'bg-amber-500'; }
+
+      textEl.className = `font-bold ${colorText} tabular-nums`;
+      barEl.className = `h-full rounded-full ${colorBar} transition-all duration-300`;
+      barEl.style.width = `${Math.max(2, pct).toFixed(1)}%`;
+
+      if (subEl) {
+        subEl.innerHTML = `<span>মোট: ${fmtKB(m.totalBytes)} (${toBnDigits(m.monthStats.length)} মাস)</span><span class="text-sky-400 underline">বিস্তারিত</span>`;
+      }
+    }
+
+    function openStorageDetailsModal() {
+      const m = computeStorageMetrics(state);
+      const corePct = Math.min(100, (m.coreBytes / m.limitBytes) * 100);
+      const badgeFor = (pct) => {
+        if (pct >= 80) return `<span class="px-2 py-0.5 rounded bg-rose-100 text-rose-700 font-bold">পূর্ণপ্রায়</span>`;
+        if (pct >= 60) return `<span class="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">সতর্কতা</span>`;
+        return `<span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold">নিরাপদ</span>`;
+      };
+
+      openModal('💾 ক্লাউড ডাটা সাইজ ও মাসভিত্তিক স্টোরেজ', `
+        <div class="space-y-4">
+          <div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm text-emerald-900 space-y-1">
+            <div class="font-bold flex items-center gap-1.5">✅ মাসভিত্তিক আলাদা ডকুমেন্ট সিঙ্ক চালু আছে</div>
+            <p class="text-xs text-emerald-800">প্রতি মাসের বিক্রি, ক্রয়, খরচ, ক্যাশ ও এডিট হিস্ট্রি ফায়ারস্টোরে আলাদা ডকুমেন্টে (<code class="bg-white/80 px-1 rounded">shops/main_shop/months/YYYY-MM</code>) সেভ হয়। প্রতিটি আলাদা ডকুমেন্টে সর্বোচ্চ ১,০২৪ KB (১ MB) পর্যন্ত জায়গা পাওয়া যায়।</p>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div class="p-3 rounded-xl bg-slate-50 border">
+              <div class="text-slate-500">মূল ডকুমেন্ট (স্টক ও কাস্টমার)</div>
+              <div class="text-lg font-extrabold text-slate-900 mt-0.5">${fmtKB(m.coreBytes)}</div>
+              <div class="text-[11px] text-slate-500 mt-0.5">লিমিটের ${toBnDigits(corePct.toFixed(1))}%</div>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-50 border">
+              <div class="text-slate-500">সর্বোচ্চ একটি ডকুমেন্ট</div>
+              <div class="text-lg font-extrabold ${m.maxPct >= 80 ? 'text-rose-600' : m.maxPct >= 60 ? 'text-amber-600' : 'text-emerald-700'} mt-0.5">${fmtKB(m.maxDocBytes)}</div>
+              <div class="text-[11px] text-slate-500 mt-0.5">১,০২৪ KB লিমিটের ${toBnDigits(m.maxPct.toFixed(1))}%</div>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-50 border">
+              <div class="text-slate-500">সর্বমোট ডাটা (${toBnDigits(m.monthStats.length)} মাস)</div>
+              <div class="text-lg font-extrabold text-indigo-700 mt-0.5">${fmtKB(m.totalBytes)}</div>
+              <div class="text-[11px] text-slate-500 mt-0.5">সব ডকুমেন্ট মিলিয়ে</div>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto border rounded-xl max-h-72 overflow-y-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-100 sticky top-0">
+                <tr>
+                  <th class="p-2.5">মাস (ডকুমেন্ট)</th>
+                  <th class="p-2.5 text-center">মেমো</th>
+                  <th class="p-2.5 text-center">খরচ</th>
+                  <th class="p-2.5 text-center">এডিট লগ</th>
+                  <th class="p-2.5 text-right">সাইজ</th>
+                  <th class="p-2.5 text-center">অবস্থা</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y">
+                ${m.monthStats.length === 0 ? `<tr><td colspan="6" class="text-center py-6 text-slate-400">এখনো কোনো মাসের লেনদেন নেই</td></tr>` :
+                  m.monthStats.map(ms => `
+                    <tr class="hover:bg-slate-50">
+                      <td class="p-2.5 font-bold text-slate-800">${esc(ms.monthKey === 'other' ? 'অন্যান্য' : ms.monthKey)}</td>
+                      <td class="p-2.5 text-center">${toBnDigits(ms.salesCount)}</td>
+                      <td class="p-2.5 text-center">${toBnDigits(ms.expensesCount)}</td>
+                      <td class="p-2.5 text-center">${toBnDigits(ms.historyCount)}</td>
+                      <td class="p-2.5 text-right font-bold text-indigo-700">${fmtKB(ms.bytes)} <span class="text-[10px] text-slate-400">(${toBnDigits(ms.pct.toFixed(1))}%)</span></td>
+                      <td class="p-2.5 text-center">${badgeFor(ms.pct)}</td>
+                    </tr>
+                  `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `, 'max-w-2xl');
+    }
+
     function saveState(syncToCloud = true) {
       state.lastModified = Date.now();
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
       catch { showToast('ডাটা সেভ করতে সমস্যা হয়েছে!', 'error'); }
+      updateDataSizeMeter();
       if (syncToCloud && window.fbCloud && typeof window.fbCloud.pushState === 'function') {
         window.fbCloud.pushState(state);
       }
@@ -517,6 +764,7 @@
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
       renderSidebar();
       renderCurrentTab();
+      updateDataSizeMeter();
       if (!silent) showToast('☁️ অন্য ডিভাইস থেকে ডাটা আপডেট হয়েছে', 'info');
     }
 
@@ -4111,6 +4359,7 @@
       syncBangladeshDate(false);
       renderSidebar();
       renderCurrentTab();
+      updateDataSizeMeter();
 
       if (bdClockInterval) clearInterval(bdClockInterval);
       bdClockInterval = setInterval(() => {
@@ -4125,14 +4374,16 @@
     });
   </script>
 
-  <!-- Firebase SDK v10 Modular Cloud Sync (Fast LongPolling + Safe Sync) -->
+  <!-- Firebase SDK v10 Modular Cloud Sync (Monthly Sharded Storage + Fast LongPolling) -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
     import {
       initializeFirestore,
       doc,
+      collection,
       getDoc,
-      setDoc,
+      getDocs,
+      writeBatch,
       onSnapshot
     } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
@@ -4155,21 +4406,39 @@
     });
 
     const shopDocRef = doc(db, "shops", "main_shop");
+    const monthsColRef = collection(db, "shops", "main_shop", "months");
 
     let unsubscribeSnapshot = null;
     let pushTimer = null;
     let isPushing = false;
     let hasPendingPush = false;
+    let lastPushedMonthJson = {};
+    let knownCloudMonths = new Set();
 
-    // Firestore-এ undefined ভ্যালু সেভ করা যায় না, তাই আগে ক্লিন করে নেওয়া হচ্ছে
-    function sanitizeForFirestore(data) {
-      const clean = JSON.parse(JSON.stringify(data));
-      clean._deviceId = CLIENT_ID;
-      clean.lastModified = Number(clean.lastModified || Date.now());
-      return clean;
+    function sanitizeObj(data) {
+      return JSON.parse(JSON.stringify(data));
     }
 
-    async function pushStateNow(currentState) {
+    async function fetchFullShardedState(coreData) {
+      const mSnap = await getDocs(monthsColRef);
+      const monthDocs = [];
+      const nextHashes = {};
+      const nextKnown = new Set();
+      mSnap.forEach((d) => {
+        const md = d.data();
+        if (md) {
+          monthDocs.push(md);
+          const { _deviceId, lastModified, ...pure } = md;
+          nextHashes[d.id] = JSON.stringify(pure);
+          nextKnown.add(d.id);
+        }
+      });
+      lastPushedMonthJson = nextHashes;
+      knownCloudMonths = nextKnown;
+      return mergeShardedState(coreData, monthDocs);
+    }
+
+    async function pushStateNow(currentState, forceAllMonths = false) {
       if (!navigator.onLine) {
         hasPendingPush = true;
         setCloudSyncUI("offline");
@@ -4178,12 +4447,51 @@
       isPushing = true;
       setCloudSyncUI("syncing");
       try {
-        const payload = sanitizeForFirestore(currentState);
-        await setDoc(shopDocRef, payload);
+        const { core, months, monthKeys } = partitionStateByMonth(currentState);
+        const nowMod = Number(core.lastModified || Date.now());
+        const batch = writeBatch(db);
+
+        // ১. যেসব মাসের ডাটা বদলেছে শুধু সেই মাসভিত্তিক ডকুমেন্টগুলো আপডেট করা
+        const updatedHashes = { ...lastPushedMonthJson };
+        const currentKeySet = new Set(monthKeys);
+
+        monthKeys.forEach((ym) => {
+          const pureMonth = sanitizeObj(months[ym]);
+          const serialized = JSON.stringify(pureMonth);
+          if (forceAllMonths || lastPushedMonthJson[ym] !== serialized) {
+            batch.set(doc(monthsColRef, ym), {
+              ...pureMonth,
+              lastModified: nowMod,
+              _deviceId: CLIENT_ID
+            });
+            updatedHashes[ym] = serialized;
+          }
+        });
+
+        // ২. রিসেট বা ডিলিটের কারণে খালি হয়ে যাওয়া পুরোনো মাস ডকুমেন্ট মুছে ফেলা
+        knownCloudMonths.forEach((oldYm) => {
+          if (!currentKeySet.has(oldYm)) {
+            batch.delete(doc(monthsColRef, oldYm));
+            delete updatedHashes[oldYm];
+          }
+        });
+
+        // ৩. মূল ডকুমেন্ট (core: স্টক, কাস্টমার, কোম্পানি, স্টাফ, monthKeys) সেভ করা
+        const corePayload = {
+          ...sanitizeObj(core),
+          schemaVersion: 2,
+          lastModified: nowMod,
+          _deviceId: CLIENT_ID
+        };
+        batch.set(shopDocRef, corePayload);
+
+        await batch.commit();
+        lastPushedMonthJson = updatedHashes;
+        knownCloudMonths = currentKeySet;
         hasPendingPush = false;
         setCloudSyncUI("connected");
       } catch (err) {
-        console.error("Firebase Push Error:", err);
+        console.error("Firebase Sharded Push Error:", err);
         hasPendingPush = true;
         setCloudSyncUI("offline");
       } finally {
@@ -4194,7 +4502,7 @@
     function pushState(currentState) {
       clearTimeout(pushTimer);
       setCloudSyncUI("syncing");
-      pushTimer = setTimeout(() => pushStateNow(currentState), 300);
+      pushTimer = setTimeout(() => pushStateNow(currentState, false), 300);
     }
 
     async function initCloudSync(manualRetry = false) {
@@ -4212,40 +4520,61 @@
       }
 
       try {
-        // ১. প্রথমে ক্লাউডে পুরোনো ডাটা আছে কি না নিরাপদে যাচাই করা
+        // ১. ক্লাউডে ডাটা যাচাই (মাসভিত্তিক v2 অথবা পুরোনো সিঙ্গেল-ডক হলে অটো মাইগ্রেশন)
         const snap = await getDoc(shopDocRef);
         const localHasData = hasRealData(state);
         const localTime = Number(state.lastModified || 0);
 
         if (snap.exists()) {
-          const remoteData = snap.data();
-          const remoteHasData = hasRealData(remoteData);
-          const remoteTime = Number(remoteData.lastModified || 0);
+          const remoteCore = snap.data();
+          const remoteTime = Number(remoteCore.lastModified || 0);
 
-          if (remoteHasData && (!localHasData || remoteTime > localTime)) {
-            applyRemoteState(remoteData, true);
-          } else if (localHasData && localTime > remoteTime) {
-            await pushStateNow(state);
+          if (Number(remoteCore.schemaVersion) >= 2) {
+            const remoteFull = await fetchFullShardedState(remoteCore);
+            const remoteHasData = hasRealData(remoteFull);
+            if (remoteHasData && (!localHasData || remoteTime > localTime)) {
+              applyRemoteState(remoteFull, true);
+            } else if (localHasData && localTime > remoteTime) {
+              await pushStateNow(state, true);
+            }
+          } else {
+            // পুরোনো সিঙ্গেল-ডক ফরম্যাট -> নিরাপদে লোড করে মাসভিত্তিক ফরম্যাটে আপগ্রেড
+            const remoteHasData = hasRealData(remoteCore);
+            if (remoteHasData && (!localHasData || remoteTime > localTime)) {
+              applyRemoteState(remoteCore, true);
+              await pushStateNow(state, true);
+            } else if (localHasData) {
+              await pushStateNow(state, true);
+            }
           }
         } else if (localHasData) {
-          await pushStateNow(state);
+          await pushStateNow(state, true);
         }
 
-        // ২. রিয়েল-টাইম লিসেনার চালু (অন্য ডিভাইস থেকে আপডেট হলে সাথে সাথে আসবে)
+        // ২. রিয়েল-টাইম লিসেনার চালু (অন্য ডিভাইস থেকে আপডেট হলে মাসভিত্তিক ডাটা নিয়ে সিঙ্ক হবে)
         unsubscribeSnapshot = onSnapshot(
           shopDocRef,
-          (docSnap) => {
+          async (docSnap) => {
             setCloudSyncUI("connected");
             if (!docSnap.exists() || isPushing) return;
-            const remoteData = docSnap.data();
-            if (!remoteData) return;
+            const remoteCore = docSnap.data();
+            if (!remoteCore) return;
 
-            const isOwnWrite = remoteData._deviceId === CLIENT_ID;
-            const remoteTime = Number(remoteData.lastModified || 0);
+            const isOwnWrite = remoteCore._deviceId === CLIENT_ID;
+            const remoteTime = Number(remoteCore.lastModified || 0);
             const currentLocalTime = Number(state.lastModified || 0);
 
             if (!isOwnWrite && remoteTime > currentLocalTime) {
-              applyRemoteState(remoteData, false);
+              try {
+                if (Number(remoteCore.schemaVersion) >= 2) {
+                  const remoteFull = await fetchFullShardedState(remoteCore);
+                  applyRemoteState(remoteFull, false);
+                } else {
+                  applyRemoteState(remoteCore, false);
+                }
+              } catch (mergeErr) {
+                console.error("Firebase Sharded Merge Error:", mergeErr);
+              }
             }
           },
           (err) => {
@@ -4255,7 +4584,7 @@
         );
 
         setCloudSyncUI("connected");
-        if (manualRetry) showToast("ক্লাউড সিঙ্ক সফলভাবে যুক্ত হয়েছে!", "success");
+        if (manualRetry) showToast("মাসভিত্তিক ক্লাউড সিঙ্ক সফলভাবে যুক্ত হয়েছে!", "success");
       } catch (err) {
         console.error("Firebase Init Error:", err);
         setCloudSyncUI("offline");
@@ -4265,7 +4594,7 @@
 
     // অনলাইন ফিরে এলে অটোমেটিক সিঙ্ক
     window.addEventListener("online", () => {
-      if (hasPendingPush) pushStateNow(state);
+      if (hasPendingPush) pushStateNow(state, false);
       initCloudSync(false);
     });
     window.addEventListener("offline", () => {
