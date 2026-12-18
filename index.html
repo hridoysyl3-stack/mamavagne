@@ -1977,12 +1977,44 @@
       state.expenses.unshift({ id: uid('exp'), date: fd.get('date'), createdAt: Date.now(), category: fd.get('category'), note: fd.get('note').trim(), amount: parseFloat(fd.get('amount')) || 0 });
       saveState(); showToast('খরচ সেভ হয়েছে!'); renderCurrentTab();
     }
+    function findLinkedExpense(autoSource, rec) {
+      if (!rec) return null;
+      if (rec.linkedExpId) {
+        const byId = state.expenses.find(e => e.id === rec.linkedExpId);
+        if (byId) return byId;
+      }
+      const bySrc = state.expenses.find(e => e.autoSource === autoSource && e.sourceId === rec.id);
+      if (bySrc) return bySrc;
+      return state.expenses.find(e => e.autoSource === autoSource && e.date === rec.date && Number(e.amount) === Number(rec.amount)) || null;
+    }
+
     function deleteExpense(expId) {
       requirePassword('খরচ মুছে ফেলুন', () => {
         const exp = state.expenses.find(x => x.id === expId);
+        if (!exp) return;
+        let syncedNote = '';
+        if (exp.autoSource === 'bank') {
+          const bk = state.bankTransactions.find(t => t.linkedExpId === exp.id || (exp.sourceId && t.id === exp.sourceId) || (t.type === 'deposit' && t.date === exp.date && Number(t.amount) === Number(exp.amount)));
+          if (bk) {
+            state.bankTransactions = state.bankTransactions.filter(t => t.id !== bk.id);
+            syncedNote = ' (সংশ্লিষ্ট ব্যাংক জমাও মুছে ফেলা হয়েছে)';
+          }
+        } else if (exp.autoSource === 'company') {
+          const cp = state.companyPayments.find(p => p.linkedExpId === exp.id || (exp.sourceId && p.id === exp.sourceId) || (p.date === exp.date && Number(p.amount) === Number(exp.amount)));
+          if (cp) {
+            state.companyPayments = state.companyPayments.filter(p => p.id !== cp.id);
+            syncedNote = ' (সংশ্লিষ্ট কোম্পানি পেমেন্টও মুছে ফেলা হয়েছে)';
+          }
+        } else if (exp.autoSource === 'staff') {
+          const sp = state.staffPayments.find(p => p.linkedExpId === exp.id || (exp.sourceId && p.id === exp.sourceId) || (p.date === exp.date && Number(p.amount) === Number(exp.amount)));
+          if (sp) {
+            state.staffPayments = state.staffPayments.filter(p => p.id !== sp.id);
+            syncedNote = ' (সংশ্লিষ্ট স্টাফ পেমেন্টও মুছে ফেলা হয়েছে)';
+          }
+        }
         state.expenses = state.expenses.filter(x => x.id !== expId);
-        if (exp) logEditHistory('খরচ', 'খরচ ডিলিট', `${exp.date} | ${exp.category} (${exp.note || 'নোট নেই'}) — ${fmtTaka(exp.amount)}`);
-        saveState(); showToast('খরচ মুছে ফেলা হয়েছে', 'info'); renderCurrentTab();
+        logEditHistory('খরচ', 'খরচ ডিলিট', `${exp.date} | ${exp.category} (${exp.note || 'নোট নেই'}) — ${fmtTaka(exp.amount)}${syncedNote}`);
+        saveState(); showToast(syncedNote ? 'খরচ ও সংশ্লিষ্ট পেমেন্ট মুছে ফেলা হয়েছে' : 'খরচ মুছে ফেলা হয়েছে', 'info'); renderCurrentTab();
       });
     }
 
@@ -3368,13 +3400,15 @@
             </div>
             <div class="lg:col-span-7 bg-white rounded-2xl border overflow-hidden">
               <div class="p-4 border-b font-bold">ব্যাংক লেনদেনের ইতিহাস</div>
-              <table class="w-full text-xs sm:text-sm text-left">
-                <thead class="bg-slate-50 border-b"><tr><th class="px-3 py-2">তারিখ</th><th class="px-3 py-2">ব্যাংক ও লেনদেনকারী</th><th class="px-3 py-2 text-center">ধরন</th><th class="px-3 py-2 text-right">টাকা</th></tr></thead>
-                <tbody class="divide-y">
-                  ${state.bankTransactions.length === 0 ? `<tr><td colspan="4" class="text-center py-8 text-slate-400">কোনো ব্যাংক লেনদেন নেই</td></tr>` :
-                    state.bankTransactions.map(t => `<tr><td class="px-3 py-2 text-slate-500">${t.date}</td><td class="px-3 py-2"><div class="font-bold">${esc(t.bankName)}</div>${t.personName?`<div class="text-[11px] text-indigo-700">লেনদেনকারী: ${esc(t.personName)}</div>`:''}${t.note?`<div class="text-[11px] text-slate-500">${esc(t.note)}</div>`:''}</td><td class="px-3 py-2 text-center"><span class="px-2 py-0.5 rounded text-xs font-bold ${t.type==='deposit'?'bg-emerald-100 text-emerald-700':'bg-rose-100 text-rose-700'}">${t.type==='deposit'?'জমা':'উত্তোলন'}</span></td><td class="px-3 py-2 text-right font-bold">${fmtTaka(t.amount)}</td></tr>`).join('')}
-                </tbody>
-              </table>
+              <div class="overflow-x-auto">
+                <table class="w-full text-xs sm:text-sm text-left">
+                  <thead class="bg-slate-50 border-b"><tr><th class="px-3 py-2">তারিখ</th><th class="px-3 py-2">ব্যাংক ও লেনদেনকারী</th><th class="px-3 py-2 text-center">ধরন</th><th class="px-3 py-2 text-right">টাকা</th><th class="px-3 py-2 text-center">অ্যাকশন</th></tr></thead>
+                  <tbody class="divide-y">
+                    ${state.bankTransactions.length === 0 ? `<tr><td colspan="5" class="text-center py-8 text-slate-400">কোনো ব্যাংক লেনদেন নেই</td></tr>` :
+                      state.bankTransactions.map(t => `<tr class="hover:bg-slate-50"><td class="px-3 py-2 text-slate-500 whitespace-nowrap">${t.date}</td><td class="px-3 py-2"><div class="font-bold">${esc(t.bankName)}</div>${t.personName?`<div class="text-[11px] text-indigo-700">লেনদেনকারী: ${esc(t.personName)}</div>`:''}${t.note?`<div class="text-[11px] text-slate-500">${esc(t.note)}</div>`:''}</td><td class="px-3 py-2 text-center"><span class="px-2 py-0.5 rounded text-xs font-bold ${t.type==='deposit'?'bg-emerald-100 text-emerald-700':'bg-rose-100 text-rose-700'}">${t.type==='deposit'?'জমা':'উত্তোলন'}</span></td><td class="px-3 py-2 text-right font-bold whitespace-nowrap">${fmtTaka(t.amount)}</td><td class="px-3 py-2 text-center whitespace-nowrap"><button type="button" onclick="openEditBankTxModal('${t.id}')" class="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold mr-1">এডিট</button><button type="button" onclick="deleteBankTx('${t.id}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold">✕</button></td></tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         `}
@@ -3402,9 +3436,107 @@
       const customBank = (fd.get('customBankName') || '').trim();
       const bankName = selectedBank === 'অন্যান্য' ? (customBank || 'অন্যান্য') : selectedBank;
       const personName = fd.get('personName').trim(), amount = parseFloat(fd.get('amount')) || 0, note = fd.get('note').trim();
-      state.bankTransactions.unshift({ id: uid('bk'), date, createdAt: Date.now(), type, bankName, personName, amount, note });
-      if (type === 'deposit') state.expenses.unshift({ id: uid('exp'), date, createdAt: Date.now(), category: 'ব্যাংক জমা', note: `${bankName}${personName ? ' ('+personName+')' : ''}${note ? ' - '+note : ''}`, amount, autoSource: 'bank' });
+      const bkId = uid('bk');
+      const nowTs = Date.now();
+      let linkedExpId = '';
+      if (type === 'deposit') {
+        linkedExpId = uid('exp');
+        state.expenses.unshift({ id: linkedExpId, sourceId: bkId, date, createdAt: nowTs, category: 'ব্যাংক জমা', note: `${bankName}${personName ? ' ('+personName+')' : ''}${note ? ' - '+note : ''}`, amount, autoSource: 'bank' });
+      }
+      state.bankTransactions.unshift({ id: bkId, linkedExpId, date, createdAt: nowTs, type, bankName, personName, amount, note });
       saveState(); showToast(type === 'deposit' ? 'ব্যাংকে জমা ও আজকের খরচে যুক্ত হয়েছে!' : 'ব্যাংক উত্তোলন সেভ হয়েছে!'); renderCurrentTab();
+    }
+
+    function onEditBankNameSelectChange() {
+      const sel = document.getElementById('edit-bank-name-select');
+      const customInp = document.getElementById('edit-bank-custom-name');
+      if (!sel || !customInp) return;
+      if (sel.value === 'অন্যান্য') {
+        customInp.classList.remove('hidden');
+        customInp.required = true;
+      } else {
+        customInp.classList.add('hidden');
+        customInp.required = false;
+        customInp.value = '';
+      }
+    }
+
+    function openEditBankTxModal(txId) {
+      const t = state.bankTransactions.find(x => x.id === txId); if (!t) return;
+      const isPreset = BANK_NAMES.includes(t.bankName) && t.bankName !== 'অন্যান্য';
+      const selectedVal = isPreset ? t.bankName : 'অন্যান্য';
+      const customVal = isPreset ? '' : t.bankName;
+      requirePassword('ব্যাংক লেনদেন এডিট করুন', () => {
+        openModal('ব্যাংক লেনদেন এডিট (খরচ অটো-আপডেট হবে)', `
+          <form onsubmit="saveEditBankTx(event,'${txId}')" class="space-y-3">
+            <div class="grid grid-cols-2 gap-2">
+              <input type="date" name="date" value="${t.date}" required class="px-3 py-2 rounded-xl border text-sm" />
+              <select name="type" class="px-3 py-2 rounded-xl border text-sm bg-white">
+                <option value="deposit" ${t.type==='deposit'?'selected':''}>ব্যাংকে জমা</option>
+                <option value="withdraw" ${t.type==='withdraw'?'selected':''}>উত্তোলন</option>
+              </select>
+            </div>
+            <select id="edit-bank-name-select" name="bankName" onchange="onEditBankNameSelectChange()" required class="w-full px-3 py-2 rounded-xl border text-sm bg-white font-semibold">
+              ${BANK_NAMES.map(b => `<option value="${esc(b)}" ${selectedVal===b?'selected':''}>${esc(b)}</option>`).join('')}
+            </select>
+            <input id="edit-bank-custom-name" name="customBankName" value="${esc(customVal)}" ${selectedVal==='অন্যান্য'?'required':''} placeholder="অন্যান্য ব্যাংকের নাম লিখুন *" class="${selectedVal==='অন্যান্য'?'':'hidden'} w-full px-3 py-2 rounded-xl border text-sm" />
+            <input name="personName" value="${esc(t.personName || '')}" placeholder="লেনদেনকারীর নাম (ঐচ্ছিক)" class="w-full px-3 py-2 rounded-xl border text-sm" />
+            <input name="amount" type="number" step="0.01" min="1" value="${t.amount}" required placeholder="টাকার পরিমাণ (৳) *" class="w-full px-3 py-2 rounded-xl border text-sm font-bold text-indigo-700" />
+            <input name="note" value="${esc(t.note || '')}" placeholder="নোট (ঐচ্ছিক)" class="w-full px-3 py-2 rounded-xl border text-sm" />
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm">আপডেট সেভ করুন</button>
+          </form>
+        `, 'max-w-md');
+      });
+    }
+
+    function saveEditBankTx(e, txId) {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const t = state.bankTransactions.find(x => x.id === txId); if (!t) return;
+      const oldTxt = `${t.date} | ${t.bankName} (${t.type==='deposit'?'জমা':'উত্তোলন'}) ${fmtTaka(t.amount)}`;
+      const linkedExp = findLinkedExpense('bank', t);
+
+      const newDate = fd.get('date');
+      const newType = fd.get('type');
+      const selBank = (fd.get('bankName') || '').trim();
+      const customBank = (fd.get('customBankName') || '').trim();
+      const newBankName = selBank === 'অন্যান্য' ? (customBank || 'অন্যান্য') : selBank;
+      const newPerson = (fd.get('personName') || '').trim();
+      const newAmt = parseFloat(fd.get('amount')) || 0;
+      const newNote = (fd.get('note') || '').trim();
+
+      t.date = newDate; t.type = newType; t.bankName = newBankName; t.personName = newPerson; t.amount = newAmt; t.note = newNote;
+      const expNote = `${newBankName}${newPerson ? ' ('+newPerson+')' : ''}${newNote ? ' - '+newNote : ''}`;
+
+      if (newType === 'deposit') {
+        if (linkedExp) {
+          linkedExp.date = newDate; linkedExp.amount = newAmt; linkedExp.note = expNote; linkedExp.sourceId = t.id;
+          t.linkedExpId = linkedExp.id;
+        } else {
+          const newExpId = uid('exp');
+          t.linkedExpId = newExpId;
+          state.expenses.unshift({ id: newExpId, sourceId: t.id, date: newDate, createdAt: Date.now(), category: 'ব্যাংক জমা', note: expNote, amount: newAmt, autoSource: 'bank' });
+        }
+      } else if (linkedExp) {
+        state.expenses = state.expenses.filter(x => x.id !== linkedExp.id);
+        t.linkedExpId = '';
+      }
+
+      logEditHistory('ব্যাংক', 'ব্যাংক লেনদেন এডিট', `আগে: ${oldTxt} → পরে: ${newDate} | ${newBankName} (${newType==='deposit'?'জমা':'উত্তোলন'}) ${fmtTaka(newAmt)}`);
+      saveState(); closeModal(); showToast('ব্যাংক লেনদেন ও সংশ্লিষ্ট খরচ আপডেট হয়েছে!'); renderCurrentTab();
+    }
+
+    function deleteBankTx(txId) {
+      const t = state.bankTransactions.find(x => x.id === txId); if (!t) return;
+      requirePassword('ব্যাংক লেনদেন মুছুন', () => {
+        showConfirm('ব্যাংক লেনদেন ডিলিট', `আপনি কি <b>${esc(t.bankName)}</b>-এর <b>${fmtTaka(t.amount)}</b> (${t.type==='deposit'?'জমা':'উত্তোলন'}) লেনদেনটি মুছে ফেলতে চান? সংশ্লিষ্ট খরচও অটোমেটিক মুছে যাবে।`, () => {
+          const linkedExp = findLinkedExpense('bank', t);
+          if (linkedExp) state.expenses = state.expenses.filter(x => x.id !== linkedExp.id);
+          state.bankTransactions = state.bankTransactions.filter(x => x.id !== txId);
+          logEditHistory('ব্যাংক', 'ব্যাংক লেনদেন ডিলিট', `${t.date} | ${t.bankName} (${t.type==='deposit'?'জমা':'উত্তোলন'}) ${fmtTaka(t.amount)}${linkedExp ? ' (সংশ্লিষ্ট খরচসহ)' : ''}`);
+          saveState(); showToast('ব্যাংক লেনদেন ও সংশ্লিষ্ট খরচ মুছে ফেলা হয়েছে', 'info'); renderCurrentTab();
+        }, 'ডিলিট করুন', 'bg-rose-600 hover:bg-rose-700');
+      });
     }
     function openAddCompModal() { openModal('নতুন কোম্পানি', `<form onsubmit="saveComp(event)" class="space-y-3"><input name="name" required placeholder="কোম্পানির নাম *" class="w-full px-3 py-2 rounded-xl border" /><input name="phone" placeholder="ফোন" class="w-full px-3 py-2 rounded-xl border" /><input name="address" placeholder="ঠিকানা" class="w-full px-3 py-2 rounded-xl border" /><input name="openingDue" type="number" value="0" placeholder="প্রারম্ভিক পাওনা (৳)" class="w-full px-3 py-2 rounded-xl border" /><button class="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold">সেভ</button></form>`, 'max-w-sm'); }
     function saveComp(e) { e.preventDefault(); const fd = new FormData(e.target); state.companies.push({ id: uid('comp'), name: fd.get('name').trim(), phone: fd.get('phone').trim(), address: fd.get('address').trim(), openingDue: parseFloat(fd.get('openingDue')) || 0 }); saveState(); closeModal(); renderCurrentTab(); }
@@ -3425,24 +3557,79 @@
     function saveCompPay(e, id) {
       e.preventDefault(); const fd = new FormData(e.target); const c = state.companies.find(x => x.id === id);
       const date = fd.get('date'), amount = parseFloat(fd.get('amount')) || 0, note = fd.get('note').trim() || 'কোম্পানি পরিশোধ';
-      state.companyPayments.unshift({ id: uid('cp'), date, createdAt: Date.now(), companyId: id, amount, note });
-      state.expenses.unshift({ id: uid('exp'), date, createdAt: Date.now(), category: 'কোম্পানি পেমেন্ট', note: `${c?c.name:''} — ${note}`, amount, autoSource: 'company' });
+      const cpId = uid('cp'), expId = uid('exp'), nowTs = Date.now();
+      state.companyPayments.unshift({ id: cpId, linkedExpId: expId, date, createdAt: nowTs, companyId: id, amount, note });
+      state.expenses.unshift({ id: expId, sourceId: cpId, date, createdAt: nowTs, category: 'কোম্পানি পেমেন্ট', note: `${c?c.name:''} — ${note}`, amount, autoSource: 'company' });
       saveState(); closeModal(); showToast('কোম্পানি পেমেন্ট ও আজকের খরচে যুক্ত হয়েছে!'); renderCurrentTab();
+    }
+    function openEditCompPayModal(payId, compId) {
+      const p = state.companyPayments.find(x => x.id === payId); if (!p) return;
+      const c = state.companies.find(x => x.id === compId);
+      requirePassword('কোম্পানি পেমেন্ট এডিট করুন', () => {
+        openModal(`কোম্পানি পেমেন্ট এডিট: ${esc(c ? c.name : '')}`, `
+          <form onsubmit="saveEditCompPay(event,'${payId}','${compId}')" class="space-y-3">
+            <input type="date" name="date" value="${p.date}" required class="w-full px-3 py-2 rounded-xl border text-sm" />
+            <input type="number" step="0.01" min="1" name="amount" value="${p.amount}" required placeholder="টাকার পরিমাণ (৳)" class="w-full px-3 py-2 rounded-xl border text-sm font-bold text-emerald-700" />
+            <input name="note" value="${esc(p.note || '')}" placeholder="নোট" class="w-full px-3 py-2 rounded-xl border text-sm" />
+            <div class="flex gap-2 pt-1">
+              <button type="button" onclick="openCompHistoryModal('${compId}')" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm">ফিরে যান</button>
+              <button type="submit" class="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm">আপডেট সেভ করুন</button>
+            </div>
+          </form>
+        `, 'max-w-sm');
+      });
+    }
+    function saveEditCompPay(e, payId, compId) {
+      e.preventDefault(); const fd = new FormData(e.target);
+      const p = state.companyPayments.find(x => x.id === payId); if (!p) return;
+      const c = state.companies.find(x => x.id === compId);
+      const oldTxt = `${p.date}, ${fmtTaka(p.amount)} (${p.note})`;
+      const linkedExp = findLinkedExpense('company', p);
+
+      p.date = fd.get('date');
+      p.amount = parseFloat(fd.get('amount')) || 0;
+      p.note = fd.get('note').trim() || 'কোম্পানি পরিশোধ';
+
+      if (linkedExp) {
+        linkedExp.date = p.date; linkedExp.amount = p.amount; linkedExp.note = `${c ? c.name : ''} — ${p.note}`; linkedExp.sourceId = p.id;
+        p.linkedExpId = linkedExp.id;
+      } else {
+        const newExpId = uid('exp');
+        p.linkedExpId = newExpId;
+        state.expenses.unshift({ id: newExpId, sourceId: p.id, date: p.date, createdAt: Date.now(), category: 'কোম্পানি পেমেন্ট', note: `${c ? c.name : ''} — ${p.note}`, amount: p.amount, autoSource: 'company' });
+      }
+      logEditHistory('কোম্পানি পেমেন্ট', 'পেমেন্ট এডিট', `${c ? c.name : ''} | আগে: ${oldTxt} → পরে: ${p.date}, ${fmtTaka(p.amount)} (${p.note})`);
+      saveState(); showToast('কোম্পানি পেমেন্ট ও সংশ্লিষ্ট খরচ আপডেট হয়েছে!'); renderCurrentTab(); openCompHistoryModal(compId);
+    }
+    function deleteCompPay(payId, compId) {
+      const p = state.companyPayments.find(x => x.id === payId); if (!p) return;
+      const c = state.companies.find(x => x.id === compId);
+      requirePassword('কোম্পানি পেমেন্ট মুছুন', () => {
+        showConfirm('কোম্পানি পেমেন্ট ডিলিট', `আপনি কি <b>${esc(c ? c.name : '')}</b>-কে প্রদত্ত <b>${fmtTaka(p.amount)}</b> পেমেন্টটি মুছে ফেলতে চান? সংশ্লিষ্ট খরচও অটোমেটিক মুছে যাবে।`, () => {
+          const linkedExp = findLinkedExpense('company', p);
+          if (linkedExp) state.expenses = state.expenses.filter(x => x.id !== linkedExp.id);
+          state.companyPayments = state.companyPayments.filter(x => x.id !== payId);
+          logEditHistory('কোম্পানি পেমেন্ট', 'পেমেন্ট ডিলিট', `${c ? c.name : ''} | ${p.date}, ${fmtTaka(p.amount)} (${p.note})${linkedExp ? ' (সংশ্লিষ্ট খরচসহ)' : ''}`);
+          saveState(); showToast('কোম্পানি পেমেন্ট ও সংশ্লিষ্ট খরচ মুছে ফেলা হয়েছে', 'info'); renderCurrentTab(); openCompHistoryModal(compId);
+        }, 'ডিলিট করুন', 'bg-rose-600 hover:bg-rose-700');
+      });
     }
     function openCompHistoryModal(id) {
       const c = state.companies.find(x => x.id === id); if (!c) return;
       const rows = [];
-      state.purchases.filter(p => p.companyId === id).forEach(p => { const pr = state.products.find(x => x.id === p.productId); rows.push({ date: p.date, seqTime: Number(p.createdAt) || 0, type: 'buy', desc: `মাল ক্রয়: ${pr?pr.name:''} (${fmtNum(p.qty)})`, amount: p.total }); });
-      state.companyPayments.filter(p => p.companyId === id).forEach(p => { rows.push({ date: p.date, seqTime: Number(p.createdAt) || 0, type: 'pay', desc: `টাকা প্রদান: ${esc(p.note)}`, amount: p.amount }); });
+      state.purchases.filter(p => p.companyId === id).forEach(p => { const pr = state.products.find(x => x.id === p.productId); rows.push({ id: p.id, date: p.date, seqTime: Number(p.createdAt) || 0, type: 'buy', desc: `মাল ক্রয়: ${pr?pr.name:''} (${fmtNum(p.qty)})`, amount: p.total }); });
+      state.companyPayments.filter(p => p.companyId === id).forEach(p => { rows.push({ id: p.id, date: p.date, seqTime: Number(p.createdAt) || 0, type: 'pay', desc: `টাকা প্রদান: ${esc(p.note)}`, amount: p.amount }); });
       rows.sort((a, b) => a.date.localeCompare(b.date) || a.seqTime - b.seqTime);
       let bal = Number(c.openingDue) || 0;
       const computed = rows.map(r => { bal = r.type === 'buy' ? bal + r.amount : bal - r.amount; return { ...r, bal }; }).reverse();
       openModal(`কোম্পানি হিস্ট্রি: ${esc(c.name)}`, `
         <div class="mb-3 p-3 rounded-xl bg-slate-50 flex justify-between text-sm"><span>প্রারম্ভিক: ${fmtTaka(c.openingDue||0)}</span><b>বর্তমান পাওনা: <span class="text-rose-600">${fmtTaka(getCompanyDue(id))}</span></b></div>
-        <table class="w-full text-xs text-left border"><thead class="bg-slate-100"><tr><th class="p-2">তারিখ</th><th class="p-2">বিবরণ</th><th class="p-2 text-right">টাকা</th><th class="p-2 text-right">ব্যালেন্স</th></tr></thead>
-          <tbody class="divide-y">${computed.length===0?`<tr><td colspan="4" class="text-center py-6 text-slate-400">কোনো লেনদেন নেই</td></tr>`:computed.map(r=>`<tr><td class="p-2 text-slate-500">${r.date}</td><td class="p-2">${r.desc}</td><td class="p-2 text-right font-bold ${r.type==='buy'?'text-rose-600':'text-emerald-700'}">${r.type==='buy'?'+':'-'} ${fmtTaka(r.amount)}</td><td class="p-2 text-right font-bold">${fmtTaka(r.bal)}</td></tr>`).join('')}</tbody>
-        </table>
-      `, 'max-w-2xl');
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs text-left border"><thead class="bg-slate-100"><tr><th class="p-2">তারিখ</th><th class="p-2">বিবরণ</th><th class="p-2 text-right">টাকা</th><th class="p-2 text-right">ব্যালেন্স</th><th class="p-2 text-center">অ্যাকশন</th></tr></thead>
+            <tbody class="divide-y">${computed.length===0?`<tr><td colspan="5" class="text-center py-6 text-slate-400">কোনো লেনদেন নেই</td></tr>`:computed.map(r=>`<tr class="hover:bg-slate-50"><td class="p-2 text-slate-500 whitespace-nowrap">${r.date}</td><td class="p-2">${r.desc}</td><td class="p-2 text-right font-bold whitespace-nowrap ${r.type==='buy'?'text-rose-600':'text-emerald-700'}">${r.type==='buy'?'+':'-'} ${fmtTaka(r.amount)}</td><td class="p-2 text-right font-bold whitespace-nowrap">${fmtTaka(r.bal)}</td><td class="p-2 text-center whitespace-nowrap">${r.type==='pay'?`<button type="button" onclick="openEditCompPayModal('${r.id}','${id}')" class="px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 font-bold mr-1">এডিট</button><button type="button" onclick="deleteCompPay('${r.id}','${id}')" class="px-2 py-0.5 rounded bg-rose-50 text-rose-600 font-bold">✕</button>`:`<button type="button" onclick="openEditPurchasePriceModal('${r.id}','')" class="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold">ক্রয় এডিট</button>`}</td></tr>`).join('')}</tbody>
+          </table>
+        </div>
+      `, 'max-w-3xl');
     }
 
     function renderStaff(container) {
@@ -3495,14 +3682,67 @@
     function saveStaffPay(e, id) {
       e.preventDefault(); const fd = new FormData(e.target); const s = state.staff.find(x => x.id === id);
       const date = fd.get('date'), amount = parseFloat(fd.get('amount')) || 0, note = fd.get('note').trim() || 'বেতন/অগ্রিম';
-      state.staffPayments.unshift({ id: uid('sp'), date, createdAt: Date.now(), staffId: id, amount, note });
-      state.expenses.unshift({ id: uid('exp'), date, createdAt: Date.now(), category: 'স্টাফ বেতন', note: `${s?s.name:''} — ${note}`, amount, autoSource: 'staff' });
+      const spId = uid('sp'), expId = uid('exp'), nowTs = Date.now();
+      state.staffPayments.unshift({ id: spId, linkedExpId: expId, date, createdAt: nowTs, staffId: id, amount, note });
+      state.expenses.unshift({ id: expId, sourceId: spId, date, createdAt: nowTs, category: 'স্টাফ বেতন', note: `${s?s.name:''} — ${note}`, amount, autoSource: 'staff' });
       saveState(); closeModal(); showToast('স্টাফ পেমেন্ট ও আজকের খরচে যুক্ত হয়েছে!'); renderCurrentTab();
+    }
+    function openEditStaffPayModal(payId, staffId) {
+      const p = state.staffPayments.find(x => x.id === payId); if (!p) return;
+      const s = state.staff.find(x => x.id === staffId);
+      requirePassword('স্টাফ পেমেন্ট এডিট করুন', () => {
+        openModal(`বেতন / অগ্রিম এডিট: ${esc(s ? s.name : '')}`, `
+          <form onsubmit="saveEditStaffPay(event,'${payId}','${staffId}')" class="space-y-3">
+            <input type="date" name="date" value="${p.date}" required class="w-full px-3 py-2 rounded-xl border text-sm" />
+            <input type="number" step="0.01" min="1" name="amount" value="${p.amount}" required placeholder="টাকার পরিমাণ (৳)" class="w-full px-3 py-2 rounded-xl border text-sm font-bold text-emerald-700" />
+            <input name="note" value="${esc(p.note || '')}" placeholder="নোট (বেতন/অগ্রিম)" class="w-full px-3 py-2 rounded-xl border text-sm" />
+            <div class="flex gap-2 pt-1">
+              <button type="button" onclick="openStaffHistoryModal('${staffId}')" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm">ফিরে যান</button>
+              <button type="submit" class="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm">আপডেট সেভ করুন</button>
+            </div>
+          </form>
+        `, 'max-w-sm');
+      });
+    }
+    function saveEditStaffPay(e, payId, staffId) {
+      e.preventDefault(); const fd = new FormData(e.target);
+      const p = state.staffPayments.find(x => x.id === payId); if (!p) return;
+      const s = state.staff.find(x => x.id === staffId);
+      const oldTxt = `${p.date}, ${fmtTaka(p.amount)} (${p.note})`;
+      const linkedExp = findLinkedExpense('staff', p);
+
+      p.date = fd.get('date');
+      p.amount = parseFloat(fd.get('amount')) || 0;
+      p.note = fd.get('note').trim() || 'বেতন/অগ্রিম';
+
+      if (linkedExp) {
+        linkedExp.date = p.date; linkedExp.amount = p.amount; linkedExp.note = `${s ? s.name : ''} — ${p.note}`; linkedExp.sourceId = p.id;
+        p.linkedExpId = linkedExp.id;
+      } else {
+        const newExpId = uid('exp');
+        p.linkedExpId = newExpId;
+        state.expenses.unshift({ id: newExpId, sourceId: p.id, date: p.date, createdAt: Date.now(), category: 'স্টাফ বেতন', note: `${s ? s.name : ''} — ${p.note}`, amount: p.amount, autoSource: 'staff' });
+      }
+      logEditHistory('স্টাফ বেতন', 'বেতন/অগ্রিম এডিট', `${s ? s.name : ''} | আগে: ${oldTxt} → পরে: ${p.date}, ${fmtTaka(p.amount)} (${p.note})`);
+      saveState(); showToast('স্টাফ পেমেন্ট ও সংশ্লিষ্ট খরচ আপডেট হয়েছে!'); renderCurrentTab(); openStaffHistoryModal(staffId);
+    }
+    function deleteStaffPay(payId, staffId) {
+      const p = state.staffPayments.find(x => x.id === payId); if (!p) return;
+      const s = state.staff.find(x => x.id === staffId);
+      requirePassword('স্টাফ পেমেন্ট মুছুন', () => {
+        showConfirm('স্টাফ পেমেন্ট ডিলিট', `আপনি কি <b>${esc(s ? s.name : '')}</b>-এর <b>${fmtTaka(p.amount)}</b> পেমেন্টটি মুছে ফেলতে চান? সংশ্লিষ্ট খরচও অটোমেটিক মুছে যাবে।`, () => {
+          const linkedExp = findLinkedExpense('staff', p);
+          if (linkedExp) state.expenses = state.expenses.filter(x => x.id !== linkedExp.id);
+          state.staffPayments = state.staffPayments.filter(x => x.id !== payId);
+          logEditHistory('স্টাফ বেতন', 'বেতন/অগ্রিম ডিলিট', `${s ? s.name : ''} | ${p.date}, ${fmtTaka(p.amount)} (${p.note})${linkedExp ? ' (সংশ্লিষ্ট খরচসহ)' : ''}`);
+          saveState(); showToast('স্টাফ পেমেন্ট ও সংশ্লিষ্ট খরচ মুছে ফেলা হয়েছে', 'info'); renderCurrentTab(); openStaffHistoryModal(staffId);
+        }, 'ডিলিট করুন', 'bg-rose-600 hover:bg-rose-700');
+      });
     }
     function openStaffHistoryModal(id) {
       const s = state.staff.find(x => x.id === id); if (!s) return;
       const list = state.staffPayments.filter(p => p.staffId === id);
-      openModal(`হিস্ট্রি: ${esc(s.name)}`, `<table class="w-full text-xs text-left border"><thead class="bg-slate-100"><tr><th class="p-2">তারিখ</th><th class="p-2">নোট</th><th class="p-2 text-right">টাকা</th></tr></thead><tbody class="divide-y">${list.length===0?`<tr><td colspan="3" class="text-center py-5 text-slate-400">কোনো পেমেন্ট নেই</td></tr>`:list.map(p=>`<tr><td class="p-2 text-slate-500">${p.date}</td><td class="p-2">${esc(p.note)}</td><td class="p-2 text-right font-bold text-rose-600">${fmtTaka(p.amount)}</td></tr>`).join('')}</tbody></table>`, 'max-w-md');
+      openModal(`হিস্ট্রি: ${esc(s.name)}`, `<div class="overflow-x-auto"><table class="w-full text-xs text-left border"><thead class="bg-slate-100"><tr><th class="p-2">তারিখ</th><th class="p-2">নোট</th><th class="p-2 text-right">টাকা</th><th class="p-2 text-center">অ্যাকশন</th></tr></thead><tbody class="divide-y">${list.length===0?`<tr><td colspan="4" class="text-center py-5 text-slate-400">কোনো পেমেন্ট নেই</td></tr>`:list.map(p=>`<tr class="hover:bg-slate-50"><td class="p-2 text-slate-500 whitespace-nowrap">${p.date}</td><td class="p-2">${esc(p.note)}</td><td class="p-2 text-right font-bold text-rose-600 whitespace-nowrap">${fmtTaka(p.amount)}</td><td class="p-2 text-center whitespace-nowrap"><button type="button" onclick="openEditStaffPayModal('${p.id}','${id}')" class="px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 font-bold mr-1">এডিট</button><button type="button" onclick="deleteStaffPay('${p.id}','${id}')" class="px-2 py-0.5 rounded bg-rose-50 text-rose-600 font-bold">✕</button></td></tr>`).join('')}</tbody></table></div>`, 'max-w-lg');
     }
 
     /*************************************************************************
@@ -4340,15 +4580,12 @@
 
     function confirmResetAll() {
       requirePassword('সব ডাটা রিসেট করুন', () => {
-        showConfirm('সব ডাটা মুছুন', 'সতর্কতা! সকল হিসাব মুছে যাবে (তবে এডিট হিস্ট্রি স্থায়ীভাবে সংরক্ষিত থাকবে)। নিশ্চিত?', () => {
-          const preservedHistory = Array.isArray(state.editHistory) ? [...state.editHistory] : [];
+        showConfirm('একদম নতুন করে শুরু করুন', 'সতর্কতা! পুরোনো সব হিসাব ও এডিট হিস্ট্রি মুছে গিয়ে অ্যাপটি একদম নতুনভাবে শুরু হবে। নিশ্চিত?', () => {
           state = getInitialState();
-          state.editHistory = preservedHistory;
           cashDate = state.workingDate;
           unlockedClosedCashDate = null;
-          logEditHistory('সিস্টেম', 'সব ডাটা রিসেট', 'অ্যাডমিন পাসওয়ার্ড দিয়ে সব হিসাব রিসেট করা হয়েছে');
-          saveState(); showToast('রিসেট সম্পন্ন!', 'info'); renderSidebar(); renderCurrentTab();
-        }, 'রিসেট করুন', 'bg-rose-600 hover:bg-rose-700');
+          saveState(); showToast('সব ডাটা ও হিস্ট্রি ক্লিয়ার করে নতুনভাবে শুরু হয়েছে!', 'info'); renderSidebar(); renderCurrentTab();
+        }, 'হ্যাঁ, নতুন করে শুরু করুন', 'bg-rose-600 hover:bg-rose-700');
       }, ADMIN_PASSWORD, 'রিসেট করতে অ্যাডমিন পাসওয়ার্ড প্রয়োজন');
     }
 
