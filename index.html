@@ -342,6 +342,8 @@
         staff: [],
         staffPayments: [],
         bankTransactions: [],
+        bkashTransactions: [],
+        dashboardNotes: [],
         expenses: [],
         dailyCash: {},
         closedMonths: {},
@@ -390,6 +392,8 @@
       merged.dailyCash = merged.dailyCash || {};
       merged.closedMonths = merged.closedMonths || {};
       merged.companyBills = Array.isArray(merged.companyBills) ? merged.companyBills : [];
+      merged.bkashTransactions = Array.isArray(merged.bkashTransactions) ? merged.bkashTransactions : [];
+      merged.dashboardNotes = Array.isArray(merged.dashboardNotes) ? merged.dashboardNotes : [];
       merged.editHistory = Array.isArray(merged.editHistory) ? merged.editHistory : [];
       return merged;
     }
@@ -403,6 +407,8 @@
              (s.retailCustomers && s.retailCustomers.length > 0) ||
              (s.expenses && s.expenses.length > 0) ||
              (s.bankTransactions && s.bankTransactions.length > 0) ||
+             (s.bkashTransactions && s.bkashTransactions.length > 0) ||
+             (s.dashboardNotes && s.dashboardNotes.length > 0) ||
              (s.staff && s.staff.length > 0) ||
              (s.dailyCash && Object.keys(s.dailyCash).length > 0) ||
              (s.closedMonths && Object.keys(s.closedMonths).length > 0) ||
@@ -520,6 +526,7 @@
             companyPayments: [],
             staffPayments: [],
             bankTransactions: [],
+            bkashTransactions: [],
             dailyCash: {},
             editHistory: []
           };
@@ -531,7 +538,7 @@
         'sales', 'purchases', 'expenses',
         'wholesalePayments', 'retailPayments',
         'companyBills', 'companyPayments', 'staffPayments',
-        'bankTransactions', 'editHistory'
+        'bankTransactions', 'bkashTransactions', 'editHistory'
       ];
       arrayFields.forEach(field => {
         const list = Array.isArray(clean[field]) ? clean[field] : [];
@@ -557,6 +564,7 @@
         retailCustomers: clean.retailCustomers || [],
         companies: clean.companies || [],
         staff: clean.staff || [],
+        dashboardNotes: clean.dashboardNotes || [],
         closedMonths: clean.closedMonths || {},
         monthKeys
       };
@@ -576,6 +584,7 @@
         companyPayments: [],
         staffPayments: [],
         bankTransactions: [],
+        bkashTransactions: [],
         dailyCash: {},
         editHistory: []
       };
@@ -583,7 +592,7 @@
         'sales', 'purchases', 'expenses',
         'wholesalePayments', 'retailPayments',
         'companyBills', 'companyPayments', 'staffPayments',
-        'bankTransactions', 'editHistory'
+        'bankTransactions', 'bkashTransactions', 'editHistory'
       ];
       (Array.isArray(monthDocsList) ? monthDocsList : []).forEach(md => {
         if (!md || typeof md !== 'object') return;
@@ -990,7 +999,36 @@
     }
 
     function getBankBalance() {
-      return state.bankTransactions.reduce((sum, t) => sum + (t.type === 'deposit' ? Number(t.amount) : -Number(t.amount)), 0);
+      return state.bankTransactions.reduce((sum, t) => sum + (t.type === 'deposit' ? Number(t.amount) : t.type === 'withdraw' ? -Number(t.amount) : 0), 0);
+    }
+
+    function getBkashBalance() {
+      return (state.bkashTransactions || []).reduce((sum, t) => sum + (t.type === 'in' ? Number(t.amount || 0) : -Number(t.amount || 0)), 0);
+    }
+
+    function syncDailyCashBkash(date, amount) {
+      if (!Array.isArray(state.bkashTransactions)) state.bkashTransactions = [];
+      const amt = Number(amount || 0);
+      const existing = state.bkashTransactions.find(t => t.source === 'daily_cash' && t.sourceDate === date);
+      if (amt > 0) {
+        if (existing) {
+          existing.amount = amt;
+          existing.date = date;
+        } else {
+          state.bkashTransactions.unshift({
+            id: uid('bksh'),
+            date,
+            createdAt: Date.now(),
+            type: 'in',
+            amount: amt,
+            note: 'দৈনিক ক্যাশ ক্লোজিং থেকে প্রাপ্ত',
+            source: 'daily_cash',
+            sourceDate: date
+          });
+        }
+      } else if (existing) {
+        state.bkashTransactions = state.bkashTransactions.filter(t => t.id !== existing.id);
+      }
     }
 
     function getSuggestedOpeningCash(date) {
@@ -1038,6 +1076,7 @@
         octaneLiters, octaneRate, octaneTotal,
         line4Total, line5Expenses, line6Due, line7Expected,
         actualCash: saved.actualCash,
+        actualBkash: saved.actualBkash,
         closed: !!saved.closed
       };
     }
@@ -1236,11 +1275,72 @@
         </div>
 
         <!-- Row 4: 2 Summary Cards -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
           ${kpiCard('আজকের বিক্রি', fmtTaka(todaySalesTotal), 'মেমো বিক্রি + খুচরা তেল', 'shopping-bag', 'emerald')}
           ${kpiCard('আজকের খরচ', fmtTaka(rec.line5Expenses), 'সাধারণ খরচ, ব্যাংক, কোম্পানি, স্টাফ', 'wallet', 'rose')}
         </div>
+
+        <!-- Row 5: হাওলাত ও জরুরি নোট (পাশের দোকানদার / অস্থায়ী হিসাব) -->
+        ${(() => {
+          const notes = Array.isArray(state.dashboardNotes) ? state.dashboardNotes : [];
+          const totalHawlat = notes.reduce((s, n) => s + (Number(n.amount) || 0), 0);
+          return `
+            <div class="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 sm:p-5 shadow-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div class="flex items-center gap-2">
+                  <span class="text-lg">📌</span>
+                  <div>
+                    <h3 class="font-bold text-sm sm:text-base text-amber-950">হাওলাত ও জরুরি নোট (পাশের দোকানদার / অস্থায়ী হিসাব)</h3>
+                    <p class="text-[11px] text-amber-800">টাকা ফেরত পেয়ে গেলে ডান পাশের ✕ বাটনে চাপ দিয়ে নোটটি মুছে ফেলুন</p>
+                  </div>
+                </div>
+                ${totalHawlat > 0 ? `<span class="px-3 py-1 rounded-full bg-white border border-amber-300 text-amber-900 text-xs font-extrabold">মোট হাওলাত: ${fmtTaka(totalHawlat)}</span>` : ''}
+              </div>
+              <form onsubmit="addDashboardNote(event)" class="flex flex-wrap gap-2 mb-3">
+                <input name="text" required placeholder="যেমন: পাশের দোকানদার রহিম ভাই হাওলাত নিয়েছে..." class="flex-1 min-w-[200px] px-3.5 py-2 rounded-xl border border-amber-300 bg-white text-sm outline-none focus:ring-2 focus:ring-amber-400" />
+                <input name="amount" type="number" step="0.01" min="0" placeholder="টাকা (ঐচ্ছিক)" class="w-32 px-3 py-2 rounded-xl border border-amber-300 bg-white text-sm font-bold text-amber-900 outline-none focus:ring-2 focus:ring-amber-400" />
+                <button type="submit" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold shrink-0">+ নোট যোগ</button>
+              </form>
+              ${notes.length === 0 ? `<p class="text-xs text-amber-700/80 text-center py-2">কোনো হাওলাত বা জরুরি নোট নেই।</p>` : `
+                <div class="space-y-2">
+                  ${notes.map(n => `
+                    <div class="bg-white rounded-xl border border-amber-200 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                      <div class="min-w-0 flex-1">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <span class="text-sm font-semibold text-slate-800 break-words">${esc(n.text)}</span>
+                          ${Number(n.amount) > 0 ? `<span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 text-xs font-extrabold shrink-0">${fmtTaka(n.amount)}</span>` : ''}
+                        </div>
+                        <div class="text-[11px] text-slate-400 mt-0.5">${esc(n.date || '')}</div>
+                      </div>
+                      <button type="button" onclick="deleteDashboardNote('${n.id}')" title="মুছে ফেলুন" class="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold text-xs flex items-center justify-center shrink-0 transition">✕</button>
+                    </div>
+                  `).join('')}
+                </div>
+              `}
+            </div>
+          `;
+        })()}
       `;
+    }
+
+    function addDashboardNote(e) {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const text = (fd.get('text') || '').trim();
+      const amount = parseFloat(fd.get('amount')) || 0;
+      if (!text) return;
+      if (!Array.isArray(state.dashboardNotes)) state.dashboardNotes = [];
+      state.dashboardNotes.unshift({ id: uid('dn'), date: state.workingDate, createdAt: Date.now(), text, amount });
+      saveState();
+      showToast('নোট যুক্ত হয়েছে!');
+      renderCurrentTab();
+    }
+
+    function deleteDashboardNote(noteId) {
+      state.dashboardNotes = (state.dashboardNotes || []).filter(n => n.id !== noteId);
+      saveState();
+      showToast('নোট মুছে ফেলা হয়েছে!', 'info');
+      renderCurrentTab();
     }
 
     function kpiCard(title, value, sub, icon, color) {
@@ -3693,11 +3793,18 @@
     /*************************************************************************
      * 12. ব্যাংক, কোম্পানি ও স্টাফ (পাসওয়ার্ড সুরক্ষিত এডিট)
      *************************************************************************/
+    function getBankTypeLabel(type) {
+      if (type === 'deposit') return 'জমা';
+      if (type === 'company_payment') return 'কোম্পানি পেমেন্ট';
+      return 'উত্তোলন';
+    }
+
     function renderBankAndCompany(container) {
       container.innerHTML = `
-        <div class="flex gap-2 mb-5">
+        <div class="flex flex-wrap gap-2 mb-5">
           <button onclick="bankCompSubTab='company'; renderCurrentTab()" class="px-4 py-2 rounded-xl text-sm font-bold ${bankCompSubTab==='company'?'bg-emerald-600 text-white':'bg-white border text-slate-700'}">🏢 কোম্পানি লেজার</button>
           <button onclick="bankCompSubTab='bank'; renderCurrentTab()" class="px-4 py-2 rounded-xl text-sm font-bold ${bankCompSubTab==='bank'?'bg-emerald-600 text-white':'bg-white border text-slate-700'}">🏦 ব্যাংক হিসাব</button>
+          <button onclick="bankCompSubTab='bkash'; renderCurrentTab()" class="px-4 py-2 rounded-xl text-sm font-bold ${bankCompSubTab==='bkash'?'bg-pink-600 text-white':'bg-white border text-slate-700'}">📱 বিকাশ হিসাব</button>
         </div>
 
         ${bankCompSubTab === 'company' ? `
@@ -3722,7 +3829,7 @@
               </div>
             `).join('')}
           </div>
-        ` : `
+        ` : bankCompSubTab === 'bank' ? `
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div class="lg:col-span-5 bg-white rounded-2xl border p-5 h-fit">
               <p class="text-xs text-slate-500">বর্তমান ব্যাংক ব্যালেন্স</p>
@@ -3730,13 +3837,17 @@
               <form onsubmit="submitBank(event)" class="space-y-3">
                 <div class="grid grid-cols-2 gap-2">
                   <input type="date" name="date" value="${state.workingDate}" required class="px-3 py-2 rounded-xl border text-sm" />
-                  <select name="type" class="px-3 py-2 rounded-xl border text-sm bg-white"><option value="deposit">ব্যাংকে জমা</option><option value="withdraw">উত্তোলন</option></select>
+                  <select name="type" class="px-3 py-2 rounded-xl border text-sm bg-white">
+                    <option value="deposit">ব্যাংকে জমা</option>
+                    <option value="withdraw">উত্তোলন</option>
+                    <option value="company_payment">কোম্পানি পেমেন্ট</option>
+                  </select>
                 </div>
                 <select id="bank-name-select" name="bankName" onchange="onBankNameSelectChange()" required class="w-full px-3 py-2 rounded-xl border text-sm bg-white font-semibold">
                   ${BANK_NAMES.map(b => `<option value="${esc(b)}">${esc(b)}</option>`).join('')}
                 </select>
                 <input id="bank-custom-name" name="customBankName" placeholder="অন্যান্য ব্যাংকের নাম লিখুন *" class="hidden w-full px-3 py-2 rounded-xl border text-sm" />
-                <input name="personName" placeholder="লেনদেনকারীর নাম (ঐচ্ছিক)" class="w-full px-3 py-2 rounded-xl border text-sm" />
+                <input name="personName" placeholder="লেনদেনকারী / কোম্পানির নাম (ঐচ্ছিক)" class="w-full px-3 py-2 rounded-xl border text-sm" />
                 <input name="amount" type="number" step="0.01" min="1" required placeholder="টাকার পরিমাণ (৳) *" class="w-full px-3 py-2 rounded-xl border text-sm font-bold" />
                 <input name="note" placeholder="নোট (ঐচ্ছিক)" class="w-full px-3 py-2 rounded-xl border text-sm" />
                 <button class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm">লেনদেন সেভ করুন</button>
@@ -3746,10 +3857,42 @@
               <div class="p-4 border-b font-bold">ব্যাংক লেনদেনের ইতিহাস</div>
               <div class="overflow-x-auto">
                 <table class="w-full text-xs sm:text-sm text-left">
-                  <thead class="bg-slate-50 border-b"><tr><th class="px-3 py-2">তারিখ</th><th class="px-3 py-2">ব্যাংক ও লেনদেনকারী</th><th class="px-3 py-2 text-center">ধরন</th><th class="px-3 py-2 text-right">টাকা</th><th class="px-3 py-2 text-center">অ্যাকশন</th></tr></thead>
+                  <thead class="bg-slate-50 border-b"><tr><th class="px-3 py-2">তারিখ</th><th class="px-3 py-2">ব্যাংক ও বিবরণ</th><th class="px-3 py-2 text-center">ধরন</th><th class="px-3 py-2 text-right">টাকা</th><th class="px-3 py-2 text-center">অ্যাকশন</th></tr></thead>
                   <tbody class="divide-y">
                     ${state.bankTransactions.length === 0 ? `<tr><td colspan="5" class="text-center py-8 text-slate-400">কোনো ব্যাংক লেনদেন নেই</td></tr>` :
-                      state.bankTransactions.map(t => `<tr class="hover:bg-slate-50"><td class="px-3 py-2 text-slate-500 whitespace-nowrap">${t.date}</td><td class="px-3 py-2"><div class="font-bold">${esc(t.bankName)}</div>${t.personName?`<div class="text-[11px] text-indigo-700">লেনদেনকারী: ${esc(t.personName)}</div>`:''}${t.note?`<div class="text-[11px] text-slate-500">${esc(t.note)}</div>`:''}</td><td class="px-3 py-2 text-center"><span class="px-2 py-0.5 rounded text-xs font-bold ${t.type==='deposit'?'bg-emerald-100 text-emerald-700':'bg-rose-100 text-rose-700'}">${t.type==='deposit'?'জমা':'উত্তোলন'}</span></td><td class="px-3 py-2 text-right font-bold whitespace-nowrap">${fmtTaka(t.amount)}</td><td class="px-3 py-2 text-center whitespace-nowrap"><button type="button" onclick="openEditBankTxModal('${t.id}')" class="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold mr-1">এডিট</button><button type="button" onclick="deleteBankTx('${t.id}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold">✕</button></td></tr>`).join('')}
+                      state.bankTransactions.map(t => `<tr class="hover:bg-slate-50"><td class="px-3 py-2 text-slate-500 whitespace-nowrap">${t.date}</td><td class="px-3 py-2"><div class="font-bold">${esc(t.bankName)}</div>${t.personName?`<div class="text-[11px] text-indigo-700">লেনদেনকারী: ${esc(t.personName)}</div>`:''}${t.note?`<div class="text-[11px] text-slate-500">${esc(t.note)}</div>`:''}</td><td class="px-3 py-2 text-center"><span class="px-2 py-0.5 rounded text-xs font-bold whitespace-nowrap ${t.type==='deposit'?'bg-emerald-100 text-emerald-700':t.type==='company_payment'?'bg-amber-100 text-amber-800':'bg-rose-100 text-rose-700'}">${getBankTypeLabel(t.type)}</span></td><td class="px-3 py-2 text-right font-bold whitespace-nowrap">${fmtTaka(t.amount)}</td><td class="px-3 py-2 text-center whitespace-nowrap"><button type="button" onclick="openEditBankTxModal('${t.id}')" class="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold mr-1">এডিট</button><button type="button" onclick="deleteBankTx('${t.id}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold">✕</button></td></tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        ` : `
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div class="lg:col-span-5 bg-white rounded-2xl border p-5 h-fit">
+              <p class="text-xs text-slate-500">বর্তমান বিকাশ ব্যালেন্স</p>
+              <p class="text-2xl font-bold text-pink-600 mb-1">${fmtTaka(getBkashBalance())}</p>
+              <p class="text-[11px] text-slate-500 mb-4">দৈনিক ক্যাশ ক্লোজিং-এ বিকাশে প্রাপ্ত টাকা অটোমেটিক এখানে জমা হয়। এখান থেকে অতিরিক্ত জমা বা উত্তোলন হিসাব রাখতে পারবেন।</p>
+              <form onsubmit="submitBkash(event)" class="space-y-3">
+                <div class="grid grid-cols-2 gap-2">
+                  <input type="date" name="date" value="${state.workingDate}" required class="px-3 py-2 rounded-xl border text-sm" />
+                  <select name="type" class="px-3 py-2 rounded-xl border text-sm bg-white">
+                    <option value="in">বিকাশে জমা (আগত)</option>
+                    <option value="out">বিকাশ থেকে উত্তোলন / খরচ</option>
+                  </select>
+                </div>
+                <input name="amount" type="number" step="0.01" min="1" required placeholder="টাকার পরিমাণ (৳) *" class="w-full px-3 py-2 rounded-xl border text-sm font-bold text-pink-700" />
+                <input name="note" placeholder="বিবরণ / নোট (যেমন: এজেন্ট ক্যাশ আউট / সেন্ড মানি)" class="w-full px-3 py-2 rounded-xl border text-sm" />
+                <button class="w-full py-2.5 rounded-xl bg-pink-600 hover:bg-pink-700 text-white font-bold text-sm">বিকাশ লেনদেন সেভ করুন</button>
+              </form>
+            </div>
+            <div class="lg:col-span-7 bg-white rounded-2xl border overflow-hidden">
+              <div class="p-4 border-b font-bold">বিকাশ লেনদেনের ইতিহাস</div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-xs sm:text-sm text-left">
+                  <thead class="bg-slate-50 border-b"><tr><th class="px-3 py-2">তারিখ</th><th class="px-3 py-2">বিবরণ</th><th class="px-3 py-2 text-center">ধরন</th><th class="px-3 py-2 text-right">টাকা</th><th class="px-3 py-2 text-center">অ্যাকশন</th></tr></thead>
+                  <tbody class="divide-y">
+                    ${(state.bkashTransactions || []).length === 0 ? `<tr><td colspan="5" class="text-center py-8 text-slate-400">কোনো বিকাশ লেনদেন নেই</td></tr>` :
+                      (state.bkashTransactions || []).map(t => `<tr class="hover:bg-slate-50"><td class="px-3 py-2 text-slate-500 whitespace-nowrap">${t.date}</td><td class="px-3 py-2"><div class="font-semibold text-slate-800">${esc(t.note || (t.type==='in'?'বিকাশ জমা':'বিকাশ উত্তোলন'))}</div>${t.source==='daily_cash'?`<span class="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-pink-50 text-pink-700 text-[10px] font-bold">দৈনিক ক্যাশ থেকে</span>`:''}</td><td class="px-3 py-2 text-center"><span class="px-2 py-0.5 rounded text-xs font-bold ${t.type==='in'?'bg-emerald-100 text-emerald-700':'bg-rose-100 text-rose-700'}">${t.type==='in'?'জমা':'উত্তোলন'}</span></td><td class="px-3 py-2 text-right font-bold whitespace-nowrap ${t.type==='in'?'text-emerald-700':'text-rose-600'}">${t.type==='in'?'+':'-'} ${fmtTaka(t.amount)}</td><td class="px-3 py-2 text-center whitespace-nowrap"><button type="button" onclick="openEditBkashTxModal('${t.id}')" class="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold mr-1">এডিট</button><button type="button" onclick="deleteBkashTx('${t.id}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold">✕</button></td></tr>`).join('')}
                   </tbody>
                 </table>
               </div>
@@ -3783,12 +3926,64 @@
       const bkId = uid('bk');
       const nowTs = Date.now();
       let linkedExpId = '';
-      if (type === 'deposit') {
+      if (type === 'deposit' || type === 'company_payment') {
         linkedExpId = uid('exp');
-        state.expenses.unshift({ id: linkedExpId, sourceId: bkId, date, createdAt: nowTs, category: 'ব্যাংক জমা', note: `${bankName}${personName ? ' ('+personName+')' : ''}${note ? ' - '+note : ''}`, amount, autoSource: 'bank' });
+        const expCat = type === 'company_payment' ? 'ব্যাংক (কোম্পানি পেমেন্ট)' : 'ব্যাংক জমা';
+        state.expenses.unshift({ id: linkedExpId, sourceId: bkId, date, createdAt: nowTs, category: expCat, note: `${bankName}${personName ? ' ('+personName+')' : ''}${note ? ' - '+note : ''}`, amount, autoSource: 'bank' });
       }
       state.bankTransactions.unshift({ id: bkId, linkedExpId, date, createdAt: nowTs, type, bankName, personName, amount, note });
-      saveState(); showToast(type === 'deposit' ? 'ব্যাংকে জমা ও আজকের খরচে যুক্ত হয়েছে!' : 'ব্যাংক উত্তোলন সেভ হয়েছে!'); renderCurrentTab();
+      saveState(); showToast(type === 'deposit' ? 'ব্যাংকে জমা ও আজকের খরচে যুক্ত হয়েছে!' : type === 'company_payment' ? 'ব্যাংক কোম্পানি পেমেন্ট দৈনিক খরচে যুক্ত হয়েছে!' : 'ব্যাংক উত্তোলন সেভ হয়েছে!'); renderCurrentTab();
+    }
+
+    function submitBkash(e) {
+      e.preventDefault(); const fd = new FormData(e.target);
+      const date = fd.get('date'), type = fd.get('type'), amount = parseFloat(fd.get('amount')) || 0;
+      const note = (fd.get('note') || '').trim() || (type === 'in' ? 'বিকাশে জমা' : 'বিকাশ থেকে উত্তোলন');
+      if (amount <= 0) return;
+      if (!Array.isArray(state.bkashTransactions)) state.bkashTransactions = [];
+      state.bkashTransactions.unshift({ id: uid('bksh'), date, createdAt: Date.now(), type, amount, note, source: 'manual' });
+      saveState(); showToast(type === 'in' ? 'বিকাশে জমা সেভ হয়েছে!' : 'বিকাশ উত্তোলন সেভ হয়েছে!'); renderCurrentTab();
+    }
+
+    function openEditBkashTxModal(txId) {
+      const t = (state.bkashTransactions || []).find(x => x.id === txId); if (!t) return;
+      requirePassword('বিকাশ লেনদেন এডিট করুন', () => {
+        openModal('বিকাশ লেনদেন এডিট', `
+          <form onsubmit="saveEditBkashTx(event,'${txId}')" class="space-y-3">
+            <div class="grid grid-cols-2 gap-2">
+              <input type="date" name="date" value="${t.date}" required class="px-3 py-2 rounded-xl border text-sm" />
+              <select name="type" class="px-3 py-2 rounded-xl border text-sm bg-white">
+                <option value="in" ${t.type==='in'?'selected':''}>জমা (আগত)</option>
+                <option value="out" ${t.type==='out'?'selected':''}>উত্তোলন / খরচ</option>
+              </select>
+            </div>
+            <input name="amount" type="number" step="0.01" min="1" value="${t.amount}" required class="w-full px-3 py-2 rounded-xl border text-sm font-bold text-pink-700" />
+            <input name="note" value="${esc(t.note || '')}" placeholder="বিবরণ / নোট" class="w-full px-3 py-2 rounded-xl border text-sm" />
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm">আপডেট সেভ করুন</button>
+          </form>
+        `, 'max-w-sm');
+      });
+    }
+
+    function saveEditBkashTx(e, txId) {
+      e.preventDefault(); const fd = new FormData(e.target);
+      const t = (state.bkashTransactions || []).find(x => x.id === txId); if (!t) return;
+      const oldTxt = `${t.date} | ${t.type==='in'?'জমা':'উত্তোলন'} ${fmtTaka(t.amount)} (${t.note || ''})`;
+      t.date = fd.get('date'); t.type = fd.get('type'); t.amount = parseFloat(fd.get('amount')) || 0;
+      t.note = (fd.get('note') || '').trim() || (t.type === 'in' ? 'বিকাশে জমা' : 'বিকাশ থেকে উত্তোলন');
+      logEditHistory('বিকাশ', 'বিকাশ লেনদেন এডিট', `আগে: ${oldTxt} → পরে: ${t.date} | ${t.type==='in'?'জমা':'উত্তোলন'} ${fmtTaka(t.amount)} (${t.note})`);
+      saveState(); closeModal(); showToast('বিকাশ লেনদেন আপডেট হয়েছে!'); renderCurrentTab();
+    }
+
+    function deleteBkashTx(txId) {
+      const t = (state.bkashTransactions || []).find(x => x.id === txId); if (!t) return;
+      requirePassword('বিকাশ লেনদেন মুছুন', () => {
+        showConfirm('বিকাশ লেনদেন ডিলিট', `আপনি কি <b>${t.date}</b> তারিখের <b>${fmtTaka(t.amount)}</b> (${t.type==='in'?'জমা':'উত্তোলন'}) বিকাশ লেনদেনটি মুছে ফেলতে চান?`, () => {
+          state.bkashTransactions = (state.bkashTransactions || []).filter(x => x.id !== txId);
+          logEditHistory('বিকাশ', 'বিকাশ লেনদেন ডিলিট', `${t.date} | ${t.type==='in'?'জমা':'উত্তোলন'} ${fmtTaka(t.amount)} (${t.note || ''})`);
+          saveState(); showToast('বিকাশ লেনদেন মুছে ফেলা হয়েছে', 'info'); renderCurrentTab();
+        }, 'ডিলিট করুন', 'bg-rose-600 hover:bg-rose-700');
+      });
     }
 
     function onEditBankNameSelectChange() {
@@ -3818,6 +4013,7 @@
               <select name="type" class="px-3 py-2 rounded-xl border text-sm bg-white">
                 <option value="deposit" ${t.type==='deposit'?'selected':''}>ব্যাংকে জমা</option>
                 <option value="withdraw" ${t.type==='withdraw'?'selected':''}>উত্তোলন</option>
+                <option value="company_payment" ${t.type==='company_payment'?'selected':''}>কোম্পানি পেমেন্ট</option>
               </select>
             </div>
             <select id="edit-bank-name-select" name="bankName" onchange="onEditBankNameSelectChange()" required class="w-full px-3 py-2 rounded-xl border text-sm bg-white font-semibold">
@@ -3837,7 +4033,7 @@
       e.preventDefault();
       const fd = new FormData(e.target);
       const t = state.bankTransactions.find(x => x.id === txId); if (!t) return;
-      const oldTxt = `${t.date} | ${t.bankName} (${t.type==='deposit'?'জমা':'উত্তোলন'}) ${fmtTaka(t.amount)}`;
+      const oldTxt = `${t.date} | ${t.bankName} (${getBankTypeLabel(t.type)}) ${fmtTaka(t.amount)}`;
       const linkedExp = findLinkedExpense('bank', t);
 
       const newDate = fd.get('date');
@@ -3851,33 +4047,34 @@
 
       t.date = newDate; t.type = newType; t.bankName = newBankName; t.personName = newPerson; t.amount = newAmt; t.note = newNote;
       const expNote = `${newBankName}${newPerson ? ' ('+newPerson+')' : ''}${newNote ? ' - '+newNote : ''}`;
+      const expCat = newType === 'company_payment' ? 'ব্যাংক (কোম্পানি পেমেন্ট)' : 'ব্যাংক জমা';
 
-      if (newType === 'deposit') {
+      if (newType === 'deposit' || newType === 'company_payment') {
         if (linkedExp) {
-          linkedExp.date = newDate; linkedExp.amount = newAmt; linkedExp.note = expNote; linkedExp.sourceId = t.id;
+          linkedExp.date = newDate; linkedExp.amount = newAmt; linkedExp.category = expCat; linkedExp.note = expNote; linkedExp.sourceId = t.id;
           t.linkedExpId = linkedExp.id;
         } else {
           const newExpId = uid('exp');
           t.linkedExpId = newExpId;
-          state.expenses.unshift({ id: newExpId, sourceId: t.id, date: newDate, createdAt: Date.now(), category: 'ব্যাংক জমা', note: expNote, amount: newAmt, autoSource: 'bank' });
+          state.expenses.unshift({ id: newExpId, sourceId: t.id, date: newDate, createdAt: Date.now(), category: expCat, note: expNote, amount: newAmt, autoSource: 'bank' });
         }
       } else if (linkedExp) {
         state.expenses = state.expenses.filter(x => x.id !== linkedExp.id);
         t.linkedExpId = '';
       }
 
-      logEditHistory('ব্যাংক', 'ব্যাংক লেনদেন এডিট', `আগে: ${oldTxt} → পরে: ${newDate} | ${newBankName} (${newType==='deposit'?'জমা':'উত্তোলন'}) ${fmtTaka(newAmt)}`);
+      logEditHistory('ব্যাংক', 'ব্যাংক লেনদেন এডিট', `আগে: ${oldTxt} → পরে: ${newDate} | ${newBankName} (${getBankTypeLabel(newType)}) ${fmtTaka(newAmt)}`);
       saveState(); closeModal(); showToast('ব্যাংক লেনদেন ও সংশ্লিষ্ট খরচ আপডেট হয়েছে!'); renderCurrentTab();
     }
 
     function deleteBankTx(txId) {
       const t = state.bankTransactions.find(x => x.id === txId); if (!t) return;
       requirePassword('ব্যাংক লেনদেন মুছুন', () => {
-        showConfirm('ব্যাংক লেনদেন ডিলিট', `আপনি কি <b>${esc(t.bankName)}</b>-এর <b>${fmtTaka(t.amount)}</b> (${t.type==='deposit'?'জমা':'উত্তোলন'}) লেনদেনটি মুছে ফেলতে চান? সংশ্লিষ্ট খরচও অটোমেটিক মুছে যাবে।`, () => {
+        showConfirm('ব্যাংক লেনদেন ডিলিট', `আপনি কি <b>${esc(t.bankName)}</b>-এর <b>${fmtTaka(t.amount)}</b> (${getBankTypeLabel(t.type)}) লেনদেনটি মুছে ফেলতে চান? সংশ্লিষ্ট খরচও অটোমেটিক মুছে যাবে।`, () => {
           const linkedExp = findLinkedExpense('bank', t);
           if (linkedExp) state.expenses = state.expenses.filter(x => x.id !== linkedExp.id);
           state.bankTransactions = state.bankTransactions.filter(x => x.id !== txId);
-          logEditHistory('ব্যাংক', 'ব্যাংক লেনদেন ডিলিট', `${t.date} | ${t.bankName} (${t.type==='deposit'?'জমা':'উত্তোলন'}) ${fmtTaka(t.amount)}${linkedExp ? ' (সংশ্লিষ্ট খরচসহ)' : ''}`);
+          logEditHistory('ব্যাংক', 'ব্যাংক লেনদেন ডিলিট', `${t.date} | ${t.bankName} (${getBankTypeLabel(t.type)}) ${fmtTaka(t.amount)}${linkedExp ? ' (সংশ্লিষ্ট খরচসহ)' : ''}`);
           saveState(); showToast('ব্যাংক লেনদেন ও সংশ্লিষ্ট খরচ মুছে ফেলা হয়েছে', 'info'); renderCurrentTab();
         }, 'ডিলিট করুন', 'bg-rose-600 hover:bg-rose-700');
       });
@@ -4153,6 +4350,7 @@
     function renderDailyCash(container) {
       const r = getDayReconciliationData(cashDate);
       const actualVal = r.actualCash !== undefined ? r.actualCash : '';
+      const actualBkashVal = r.actualBkash !== undefined && r.actualBkash !== 0 ? r.actualBkash : (r.closed ? 0 : '');
       const isClosed = Boolean(r.closed);
       const isUnlockedForEdit = isClosed && unlockedClosedCashDate === cashDate;
       const isLocked = isClosed && !isUnlockedForEdit;
@@ -4249,8 +4447,22 @@
 
               <div class="px-5 py-4 bg-slate-50 space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-3">
-                  <span class="font-bold text-slate-800 text-base">8. বাস্তবে ক্যাশ পেয়েছি =</span>
-                  <input id="c-actual" type="number" step="0.01" value="${actualVal}" ${disAttr} oninput="recalcLiveCash()" placeholder="হাতে গোনা টাকা..." class="w-44 px-3.5 py-2 rounded-xl border-2 border-indigo-400 ${disCls} text-right font-bold text-lg text-slate-900 outline-none" />
+                  <div>
+                    <span class="font-bold text-slate-800 text-base">8. বাস্তবে হাতে নগদ ক্যাশ =</span>
+                    <div class="text-[11px] text-slate-500">পরের দিনের সকালের ক্যাশে শুধু এই হাতে নগদ টাকা যাবে</div>
+                  </div>
+                  <input id="c-actual" type="number" step="0.01" value="${actualVal}" ${disAttr} oninput="recalcLiveCash()" placeholder="হাতে গোনা নগদ..." class="w-44 px-3.5 py-2 rounded-xl border-2 border-indigo-400 ${disCls} text-right font-bold text-lg text-slate-900 outline-none" />
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <span class="font-bold text-pink-700 text-sm sm:text-base">+ বিকাশে প্রাপ্ত টাকা (ঐচ্ছিক) =</span>
+                    <div class="text-[11px] text-pink-600">অটোমেটিক ব্যাংক ও কোম্পানি → বিকাশ হিসাবে জমা হবে</div>
+                  </div>
+                  <input id="c-actual-bkash" type="number" step="0.01" min="0" value="${actualBkashVal}" ${disAttr} oninput="recalcLiveCash()" placeholder="বিকাশ (0)..." class="w-44 px-3.5 py-2 rounded-xl border-2 border-pink-300 ${disCls} text-right font-bold text-base text-pink-700 outline-none" />
+                </div>
+                <div class="flex items-center justify-between text-xs sm:text-sm bg-white px-3.5 py-2 rounded-xl border border-slate-200">
+                  <span class="font-bold text-slate-700">মোট বাস্তবে প্রাপ্ত (নগদ + বিকাশ):</span>
+                  <span id="c-actual-total" class="font-extrabold text-base text-slate-900">৳0</span>
                 </div>
                 <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
                   <div id="c-diff-badge" class="text-sm font-bold"></div>
@@ -4303,9 +4515,15 @@
       document.getElementById('c-line7').textContent = fmtTaka(line7);
 
       const actEl = document.getElementById('c-actual');
+      const bkashEl = document.getElementById('c-actual-bkash');
+      const totEl = document.getElementById('c-actual-total');
       const badge = document.getElementById('c-diff-badge');
-      if (!actEl || actEl.value === '') { badge.innerHTML = ''; return; }
-      const diff = Number(((parseFloat(actEl.value) || 0) - line7).toFixed(2));
+      const actCashVal = parseFloat(actEl?.value) || 0;
+      const actBkashVal = parseFloat(bkashEl?.value) || 0;
+      const totalReceived = Number((actCashVal + actBkashVal).toFixed(2));
+      if (totEl) totEl.textContent = fmtTaka(totalReceived);
+      if (!actEl || (actEl.value === '' && (!bkashEl || bkashEl.value === ''))) { badge.innerHTML = ''; return; }
+      const diff = Number((totalReceived - line7).toFixed(2));
       if (diff === 0) badge.innerHTML = `<span class="px-3 py-1.5 rounded-lg bg-blue-100 text-blue-800">✅ সঠিক (ক্যাশ মিলে গেছে)</span>`;
       else if (diff > 0) badge.innerHTML = `<span class="px-3 py-1.5 rounded-lg bg-emerald-100 text-emerald-800">🟢 বেশি আছে: ${fmtTaka(diff)}</span>`;
       else badge.innerHTML = `<span class="px-3 py-1.5 rounded-lg bg-rose-100 text-rose-800">🔴 কম আছে (লেস): ${fmtTaka(Math.abs(diff))}</span>`;
@@ -4329,16 +4547,18 @@
       const oL = parseFloat(document.getElementById('c-o-liters')?.value) || 0;
       const oR = parseFloat(document.getElementById('c-o-rate')?.value) || 0;
       const actRaw = document.getElementById('c-actual')?.value;
-      if (actRaw === '') { showToast('দয়া করে "বাস্তবে ক্যাশ পেয়েছি" ঘরে টাকার পরিমাণ লিখুন!', 'warning'); return; }
+      if (actRaw === '') { showToast('দয়া করে "বাস্তবে হাতে নগদ ক্যাশ" ঘরে টাকার পরিমাণ লিখুন!', 'warning'); return; }
       const actualCash = parseFloat(actRaw) || 0;
+      const actualBkash = parseFloat(document.getElementById('c-actual-bkash')?.value) || 0;
       const expectedCash = Number((openingCash + r.line1Total + (pL * pR) + (oL * oR) - r.line5Expenses - r.line6Due).toFixed(2));
-      const diff = Number((actualCash - expectedCash).toFixed(2));
+      const diff = Number(((actualCash + actualBkash) - expectedCash).toFixed(2));
 
       const changes = [];
       if (Number(prev.openingCash || 0) !== openingCash) changes.push(`সকালের ক্যাশ: ${fmtTaka(prev.openingCash || 0)} → ${fmtTaka(openingCash)}`);
       if (Number(prev.petrolLiters || 0) !== pL || Number(prev.petrolRate || 0) !== pR) changes.push(`পেট্রোল: ${fmtNum(prev.petrolLiters || 0)} লি.×${fmtTaka(prev.petrolRate || 0)} → ${fmtNum(pL)} লি.×${fmtTaka(pR)}`);
       if (Number(prev.octaneLiters || 0) !== oL || Number(prev.octaneRate || 0) !== oR) changes.push(`অকটেন: ${fmtNum(prev.octaneLiters || 0)} লি.×${fmtTaka(prev.octaneRate || 0)} → ${fmtNum(oL)} লি.×${fmtTaka(oR)}`);
-      if (Number(prev.actualCash || 0) !== actualCash) changes.push(`বাস্তব ক্যাশ: ${fmtTaka(prev.actualCash || 0)} → ${fmtTaka(actualCash)}`);
+      if (Number(prev.actualCash || 0) !== actualCash) changes.push(`হাতে নগদ ক্যাশ: ${fmtTaka(prev.actualCash || 0)} → ${fmtTaka(actualCash)}`);
+      if (Number(prev.actualBkash || 0) !== actualBkash) changes.push(`বিকাশে প্রাপ্ত: ${fmtTaka(prev.actualBkash || 0)} → ${fmtTaka(actualBkash)}`);
       if (changes.length === 0) {
         unlockedClosedCashDate = null;
         showToast('কোনো পরিবর্তন করা হয়নি', 'info');
@@ -4390,8 +4610,9 @@
         openingCash,
         petrolLiters: pL, petrolRate: pR, petrolCostTotal: pCostTotal, petrolConsumedLooseBatches: pConsumed,
         octaneLiters: oL, octaneRate: oR, octaneCostTotal: oCostTotal, octaneConsumedLooseBatches: oConsumed,
-        expectedCash, actualCash, diff, closed: true
+        expectedCash, actualCash, actualBkash, diff, closed: true
       };
+      syncDailyCashBkash(cashDate, actualBkash);
 
       const nextDate = addDays(cashDate, 1);
       if (state.dailyCash[nextDate] && !state.dailyCash[nextDate].closed) {
@@ -4415,10 +4636,12 @@
       const oR = parseFloat(document.getElementById('c-o-rate').value) || 0;
       const actRaw = document.getElementById('c-actual').value;
 
-      if (actRaw === '') { showToast('দয়া করে "বাস্তবে ক্যাশ পেয়েছি" ঘরে টাকার পরিমাণ লিখুন!', 'warning'); return; }
+      if (actRaw === '') { showToast('দয়া করে "বাস্তবে হাতে নগদ ক্যাশ" ঘরে টাকার পরিমাণ লিখুন!', 'warning'); return; }
       const actualCash = parseFloat(actRaw) || 0;
+      const actualBkash = parseFloat(document.getElementById('c-actual-bkash')?.value) || 0;
+      const totalReceived = Number((actualCash + actualBkash).toFixed(2));
       const expectedCash = Number((openingCash + r.line1Total + (pL * pR) + (oL * oR) - r.line5Expenses - r.line6Due).toFixed(2));
-      const diff = Number((actualCash - expectedCash).toFixed(2));
+      const diff = Number((totalReceived - expectedCash).toFixed(2));
       const nextDate = addDays(cashDate, 1);
 
       const diffText = diff === 0 ? `<b class="text-blue-700">সঠিক (0 ৳)</b>` : diff > 0 ? `<b class="text-emerald-700">বেশি ${fmtTaka(diff)}</b>` : `<b class="text-rose-600">কম (লেস) ${fmtTaka(Math.abs(diff))}</b>`;
@@ -4430,7 +4653,9 @@
           <div class="p-3 rounded-xl bg-slate-50 border space-y-1">
             <div class="flex justify-between"><span>সকালের ক্যাশ:</span><b>${fmtTaka(openingCash)}</b></div>
             <div class="flex justify-between"><span>হিসাবের ক্যাশ:</span><b>${fmtTaka(expectedCash)}</b></div>
-            <div class="flex justify-between"><span>বাস্তবে প্রাপ্ত ক্যাশ:</span><b>${fmtTaka(actualCash)}</b></div>
+            <div class="flex justify-between"><span>হাতে নগদ ক্যাশ (পরের দিন যাবে):</span><b class="text-indigo-700">${fmtTaka(actualCash)}</b></div>
+            <div class="flex justify-between"><span>বিকাশে প্রাপ্ত (বিকাশ হিসাবে যাবে):</span><b class="text-pink-700">${fmtTaka(actualBkash)}</b></div>
+            <div class="flex justify-between border-t pt-1"><span>মোট বাস্তবে প্রাপ্ত:</span><b>${fmtTaka(totalReceived)}</b></div>
             <div class="flex justify-between"><span>কম / বেশি:</span>${diffText}</div>
             <div class="flex justify-between"><span>খুচরা তেল বিক্রি:</span><b>পেট্রোল ${fmtNum(pL)} লি. | অকটেন ${fmtNum(oL)} লি.</b></div>
           </div>
@@ -4464,8 +4689,9 @@
             openingCash,
             petrolLiters: pL, petrolRate: pR, petrolCostTotal: pCostTotal, petrolConsumedLooseBatches: pConsumed,
             octaneLiters: oL, octaneRate: oR, octaneCostTotal: oCostTotal, octaneConsumedLooseBatches: oConsumed,
-            expectedCash, actualCash, diff, closed: true
+            expectedCash, actualCash, actualBkash, diff, closed: true
           };
+          syncDailyCashBkash(cashDate, actualBkash);
 
           if (!state.dailyCash[nextDate]) state.dailyCash[nextDate] = {};
           state.dailyCash[nextDate].openingCash = actualCash;
