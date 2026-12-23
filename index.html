@@ -248,7 +248,7 @@
       { id: 'p16', name: 'চুলার পার্টস',                pnlCat: 'stove', type: 'std', isOil: false, isAvgCost: false, unit: 'টি', stock: 0, buyPrice: 150,  sellPrice: 250, batches: [] }
     ];
 
-    const GENERAL_EXPENSE_CATS = ['গাড়ি ভাড়া','বাসার বাজার','Less','ব্যাংক', 'চা/নাস্তা', 'দান', 'পানি/বিদ্যুৎ বিল', 'দোকান ভাড়া', 'পরিবহন/লেবার', 'অন্যান্য খরচ'];
+    const GENERAL_EXPENSE_CATS = ['গাড়ি/অটো ভাড়া','বাসার বাজার','Less','মরিয়ম+পানির বিল', 'চা/নাস্তা', 'দান', 'পানি/বিদ্যুৎ বিল', 'পরিবহন/লেবার', 'অন্যান্য খরচ'];
 
     const NAV_ITEMS = [
       { id: 'dashboard', label: 'ড্যাশবোর্ড',          icon: 'layout-dashboard' },
@@ -1065,7 +1065,11 @@
       const octaneRate = saved.octaneRate !== undefined ? Number(saved.octaneRate) : Number(octaneProd.sellPrice);
       const octaneTotal = octaneLiters * octaneRate;
 
-      const line4Total = openingCash + line1Total + petrolTotal + octaneTotal;
+      const bankWithdrawTotal = (state.bankTransactions || [])
+        .filter(t => t.date === date && t.type === 'withdraw')
+        .reduce((a, b) => a + Number(b.amount || 0), 0);
+
+      const line4Total = openingCash + line1Total + petrolTotal + octaneTotal + bankWithdrawTotal;
       const line5Expenses = state.expenses.filter(e => e.date === date).reduce((a, b) => a + Number(b.amount || 0), 0);
       const line6Due = todayMemoDue;
       const line7Expected = Number((line4Total - line5Expenses - line6Due).toFixed(2));
@@ -1074,6 +1078,7 @@
         openingCash, memoSalesTotal, shabekCollected, line1Total,
         petrolLiters, petrolRate, petrolTotal,
         octaneLiters, octaneRate, octaneTotal,
+        bankWithdrawTotal,
         line4Total, line5Expenses, line6Due, line7Expected,
         actualCash: saved.actualCash,
         actualBkash: saved.actualBkash,
@@ -4425,8 +4430,16 @@
                 <span id="c-line3" class="text-base font-bold text-indigo-800">${fmtTaka(r.octaneTotal)}</span>
               </div>
 
+              <div class="px-5 py-3 flex items-center justify-between bg-sky-50/60">
+                <div>
+                  <span class="font-bold text-sky-900">+ ব্যাংক থেকে উত্তোলন (ক্যাশে যোগ) =</span>
+                  <div class="text-[11px] text-sky-700">আজ ব্যাংক থেকে উত্তোলন করা টাকা অটো ক্যাশে যোগ হয় (লাভ-ক্ষতিতে নয়)</div>
+                </div>
+                <span class="text-base font-bold text-sky-800">${fmtTaka(r.bankWithdrawTotal)}</span>
+              </div>
+
               <div class="px-5 py-3.5 flex items-center justify-between bg-slate-100/80">
-                <span class="font-extrabold text-slate-900 text-base">4. সর্বমোট (সকালের ক্যাশ + 1 + 2 + 3) =</span>
+                <span class="font-extrabold text-slate-900 text-base">4. সর্বমোট (সকালের ক্যাশ + 1 + 2 + 3 + ব্যাংক উত্তোলন) =</span>
                 <span id="c-line4" class="text-lg font-extrabold text-slate-900">${fmtTaka(r.line4Total)}</span>
               </div>
 
@@ -4506,7 +4519,7 @@
       const oL = parseFloat(document.getElementById('c-o-liters')?.value) || 0;
       const oR = parseFloat(document.getElementById('c-o-rate')?.value) || 0;
       const pTot = pL * pR, oTot = oL * oR;
-      const line4 = openCash + r.line1Total + pTot + oTot;
+      const line4 = openCash + r.line1Total + pTot + oTot + (r.bankWithdrawTotal || 0);
       const line7 = Number((line4 - r.line5Expenses - r.line6Due).toFixed(2));
 
       document.getElementById('c-line2').textContent = fmtTaka(pTot);
@@ -4550,7 +4563,7 @@
       if (actRaw === '') { showToast('দয়া করে "বাস্তবে হাতে নগদ ক্যাশ" ঘরে টাকার পরিমাণ লিখুন!', 'warning'); return; }
       const actualCash = parseFloat(actRaw) || 0;
       const actualBkash = parseFloat(document.getElementById('c-actual-bkash')?.value) || 0;
-      const expectedCash = Number((openingCash + r.line1Total + (pL * pR) + (oL * oR) - r.line5Expenses - r.line6Due).toFixed(2));
+      const expectedCash = Number((openingCash + r.line1Total + (pL * pR) + (oL * oR) + (r.bankWithdrawTotal || 0) - r.line5Expenses - r.line6Due).toFixed(2));
       const diff = Number(((actualCash + actualBkash) - expectedCash).toFixed(2));
 
       const changes = [];
@@ -4640,7 +4653,7 @@
       const actualCash = parseFloat(actRaw) || 0;
       const actualBkash = parseFloat(document.getElementById('c-actual-bkash')?.value) || 0;
       const totalReceived = Number((actualCash + actualBkash).toFixed(2));
-      const expectedCash = Number((openingCash + r.line1Total + (pL * pR) + (oL * oR) - r.line5Expenses - r.line6Due).toFixed(2));
+      const expectedCash = Number((openingCash + r.line1Total + (pL * pR) + (oL * oR) + (r.bankWithdrawTotal || 0) - r.line5Expenses - r.line6Due).toFixed(2));
       const diff = Number((totalReceived - expectedCash).toFixed(2));
       const nextDate = addDays(cashDate, 1);
 
